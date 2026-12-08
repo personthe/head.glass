@@ -168,7 +168,7 @@ function stop(sound) {
 
 
 // =====================================================================
-// 3. DEBUG GUI  (hidden. press "," to show it, "." to hide it)
+// 3. DEBUG GUI  (hidden. in dev mode only: press "," to show it, "." to hide it)
 // =====================================================================
 const gui = new GUI({ injectStyles: false })
 $('.lil-gui').hide()
@@ -176,6 +176,7 @@ $('.lil-gui').append('<img src="imges/bf.jpg" class="MIGDE">')
 gui.add(document, 'title')
 
 $(document).on('keydown', (event) => {
+    if (!devMode) return   // the debug window only exists while developing (npm run dev), never on the live site
     if (event.key === ',') {
         $('.lil-gui').show()
         sfx.guiOpen.currentTime = 0
@@ -637,13 +638,20 @@ function setupDoorTwo(room) {
     door2 = room.getObjectByName('Door001') || room.getObjectByName('Door.001')   // (three.js drops the dot from node names)
     if (!door2) return   // (an older room model without it)
     door2Closed.copy(door2.quaternion)
+    // Recolour the door's picture. (The built site merges identical materials, so door two may share its material with door one and
+    // the material's name is not reliable: pick the textured material by what it is, and give door two its OWN copy.)
     door2.traverse((o) => {
         if (!o.isMesh) return
-        for (const material of [].concat(o.material)) {
-            if (material.map && material.map.image && material.name === 'Material.007') {
-                try { material.map = recolouredTexture(material.map, DOOR2); material.needsUpdate = true } catch (e) { console.warn('[door two] could not recolour', e) }
-            }
+        const recolour = (material) => {
+            if (!material.map || !material.map.image) return material
+            try {
+                const copy = material.clone()
+                copy.map = recolouredTexture(material.map, DOOR2)
+                copy.needsUpdate = true
+                return copy
+            } catch (e) { console.warn('[door two] could not recolour', e); return material }
         }
+        o.material = Array.isArray(o.material) ? o.material.map(recolour) : recolour(o.material)
     })
     // click-box around the closed door
     roomGroup.updateMatrixWorld(true)

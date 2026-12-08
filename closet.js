@@ -635,8 +635,11 @@ $(document).on('keydown', event => {
   const ping = () => { try { openSound.currentTime = 0; openSound.play().catch(() => {}); } catch (e) {} };
 
   function typing(e) { const t = e.target; return t && /^(input|textarea|select)$/i.test(t.tagName); }
+  // the dev window only works while developing (npm run dev): never on the live site
+  let devOnly = false;
+  fetch('/__dev/ping', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((d) => { devOnly = !!(d && d.dev === true); }).catch(() => {});
   function keys(e) {
-    if (typing(e)) return;
+    if (!devOnly || typing(e)) return;
     if (e.key === ',') { el.classList.remove('dev-hidden'); ping(); }
     else if (e.key === '.') { el.classList.add('dev-hidden'); ping(); }
   }
