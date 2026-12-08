@@ -319,6 +319,34 @@ $("#back").click(function() {
 // Browsers only allow sound after the visitor has interacted with the site. Coming in through the room's
 // door counts in most browsers, so music usually starts straight away. If the browser blocks it,
 // the music + voice start on the visitor's very first click / key press / tap instead.
+// Browsers keep sound off until the visitor presses something. The clothing window is made of iframes, and a click inside one never
+// reaches this page's own listeners, so this listens on the page AND inside every iframe. Returns a function that stops listening.
+// includeScroll: also try on wheel / touch-drag (browsers do not unlock sound for those, so it only helps where they do; the real
+// unlock still comes from a click, key press or tap).
+function onGesture(handler, { includeScroll = false } = {}) {
+  const events = ['pointerdown', 'mousedown', 'keydown', 'touchstart', 'touchend', 'click'].concat(includeScroll ? ['wheel', 'touchmove', 'scroll'] : []);
+  const docs = new Set();
+  let stopped = false, timer = 0;
+  const hear = (e) => { if (!stopped) handler(e); };
+  const attach = (d) => {
+    if (!d || docs.has(d)) return;
+    docs.add(d);
+    events.forEach((ev) => d.addEventListener(ev, hear, { capture: true, passive: true }));
+  };
+  const scan = () => {
+    attach(document);
+    document.querySelectorAll('iframe').forEach((f) => { try { attach(f.contentDocument); } catch (e) { /* another site's frame: cannot listen inside */ } });
+  };
+  scan();
+  timer = setInterval(scan, 500);   // (the shop window's frames appear a moment after the page loads)
+  return function stop() {
+    if (stopped) return;
+    stopped = true; clearInterval(timer);
+    docs.forEach((d) => events.forEach((ev) => { try { d.removeEventListener(ev, hear, { capture: true }); } catch (e) {} }));
+    docs.clear();
+  };
+}
+
 let storeStarted = false;
 let musicVolume = 0.5;
 // Picked from the visitor's own clock every time it is asked: the "it do be 3am" track plays for the
@@ -334,12 +362,11 @@ function playWhenAllowed(track) {
   currentTrack = track;
   const p = track.play();
   if (p && p.catch) p.catch(() => {
-    const retry = () => {
-      ['pointerdown', 'keydown', 'touchstart'].forEach(ev => window.removeEventListener(ev, retry, true));
+    // blocked until the visitor presses something: a click / key / tap anywhere (also inside the clothing window) starts it
+    const stop = onGesture(() => {
       currentTrack = pickTrack();
-      currentTrack.play().catch(() => {});
-    };
-    ['pointerdown', 'keydown', 'touchstart'].forEach(ev => window.addEventListener(ev, retry, true));
+      currentTrack.play().then(() => stop()).catch(() => { /* not allowed yet (e.g. only a scroll so far): keep waiting */ });
+    }, { includeScroll: true });
   });
 }
 function startStore() {
@@ -489,12 +516,11 @@ const STOREMAN_TALK = {
   function waitForTouch() {
     if (waitingForTouch) return;
     waitingForTouch = true;
-    const go = () => {
-      ['pointerdown', 'keydown', 'touchstart'].forEach((ev) => window.removeEventListener(ev, go, true));
+    const stop = onGesture(() => {
+      stop();
       waitingForTouch = false;
       if (talking) timer = setTimeout(speak, 400);
-    };
-    ['pointerdown', 'keydown', 'touchstart'].forEach((ev) => window.addEventListener(ev, go, true));
+    });
   }
 
   window.startStoreManTalking = function () {
