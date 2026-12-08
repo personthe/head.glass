@@ -1,0 +1,192 @@
+*{
+
+    
+    margin: 0;
+    padding: 0;
+ 
+
+overflow: hidden;
+
+display: flex;
+
+align-items: center;
+
+justify-content: center;
+flex-direction: column;
+    
+}
+
+
+
+html
+{ 
+
+
+    margin: 0;
+
+    font-family: 'Poppins';
+    background: rgb(0, 0, 0);
+    cursor: url('/imges/mousemain.png'), auto;
+    
+    
+}
+
+.webgl
+{
+    position: absolute;z-index: 1;
+    top: 0;
+    left: 0;
+
+
+
+}
+
+.webgl:active
+{
+    cursor: url('/imges/mouse2.png'), auto; 
+}
+
+
+
+
+
+.yes{
+
+    position: absolute; z-index: 4;
+
+    height: 3000px;
+    width: 3000px;
+    background-color: black;
+    opacity: 1;
+    transition: all 1s;
+}
+
+img{
+
+    position: absolute; z-index: 4;
+width: 16%;
+height: 100%;
+
+
+
+    opacity: 1;
+    transition: all 1s;  
+}
+
+h2{
+    color: blue;
+    position: absolute;z-index: 5;
+    cursor: url('/imges/copy.png'),auto;
+    position: absolute;z-index: 0;
+
+
+}
+
+h3{
+    color: rgb(255, 125, 175);
+    position: absolute; z-index: 6;
+    height: 30ps;
+
+
+opacity: 1;
+transition: all 1s;
+}
+
+.loader{
+
+position: absolute;
+
+
+    background-color: azure;
+    width: 0px;
+    position: absolute; z-index: 5;
+    color: rgb(240, 248, 255);
+    border-bottom: dashed 3px rgb(0, 0, 0);
+    border-top: dashed 3px rgb(0, 0, 0);
+    transition: all .8s;
+}
+
+.loader-done{
+
+
+
+    background-color: azure;
+    width: 100%;
+    position: absolute; z-index: 5;
+    color: rgb(240, 248, 255);
+    border-bottom: dashed 5px rgb(0, 0, 0);
+    border-top: dashed 5px rgb(0, 0, 0);
+    transition: all .3;
+    opacity: 1;
+}
+
+.new-class{
+
+
+
+    background-color: rgb(255, 255, 255);
+    width: 0%;
+    position: absolute; z-index: 5;
+    color: rgb(0, 0, 0);
+    border-bottom: dashed 10px rgb(0, 0, 0);
+    border-top: dashed 10px rgb(0, 0, 0);
+    transition: all .2s cubic-bezier(.1, .01, 20, 1);
+    flex-wrap: nowrap;
+    line-break: strict;
+    white-space: nowrap;
+
+
+}
+
+.tits{
+
+    width: 1900px;
+    height: 300px;
+    position: fixed; top: 420px; z-index: 50;
+
+}
+
+
+.lil-gui {
+    color: rgb(255, 187, 0);
+    background-color: black;
+    display: block;
+    position: fixed; z-index: 99; top: 10px; right: 10px; left: auto;
+    width: 420px;
+    max-height: calc(100vh - 20px);
+    overflow-y: auto;
+    padding: 8px;
+    box-sizing: border-box;
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 15px;
+    line-height: 1.3;
+    border: 2px solid #ffbb00;
+}
+/* readable rows: label on the left, control on the right */
+.lil-gui .title { cursor: pointer; font-weight: bold; font-size: 16px; text-align: left; padding: 7px 6px; background: #1c1c1c; margin: 6px 0 2px; }
+.lil-gui .title:hover { background: #2b2b2b; }
+.lil-gui.closed > .children { display: none; }
+.lil-gui .lil-gui { position: static; width: auto; max-height: none; overflow: visible; margin: 2px 0 2px 10px; padding: 0 0 0 6px; border: 0; border-left: 3px solid #5a4500; }
+.lil-gui .children { display: block; width: 100%; }
+.lil-gui.closed > .children { display: none !important; }
+.lil-gui .controller { display: flex !important; flex-direction: row !important; width: 100% !important; box-sizing: border-box; align-items: center; gap: 10px; padding: 4px 6px; border-bottom: 1px solid #222; }
+.lil-gui .controller .name { flex: 0 0 48%; text-align: left; color: #ffbb00; font-size: 14px; }
+.lil-gui .controller .widget { flex: 1; min-width: 0; text-align: left; }
+.lil-gui input[type=text], .lil-gui input[type=number] { width: 100%; box-sizing: border-box; background: #111; color: #fff; border: 1px solid #666; font-size: 14px; padding: 4px 6px; }
+.lil-gui select { width: 100%; background: #111; color: #fff; border: 1px solid #666; font-size: 14px; padding: 4px; }
+.lil-gui input[type=checkbox] { width: 20px; height: 20px; accent-color: #ffbb00; }
+.lil-gui button { width: 100%; background: #2a2a2a; color: #ffbb00; border: 1px solid #8a6a00; padding: 7px; font-size: 14px; cursor: pointer; }
+.lil-gui button:hover { background: #3b3b3b; }
+.lil-gui .controller.function .name { display: none; }
+.lil-gui .controller.function .widget { flex: 1; }
+
+.MIGDE{
+    margin-top:  5px;
+    position: relative;
+    width: 100%;
+    height: 50%;
+}
+
+nobr{
+position: fixed; z-index: 99;
+}

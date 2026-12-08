@@ -1,0 +1,19 @@
+{
+"short_name": "head.glass",
+"name": "GLASSHEAD",
+"background_color": "white",
+"theme_color": "black",
+"start_url": "https://head.glass",
+"display": "standalone",
+"orientation": "portrait-primary",
+"lang": "english",
+
+"icon": [
+    {
+       "'src": "/imges/freehead72x72.png",
+       "'type": "image/png",
+       "sizes": "72x72:"
+    }
+]
+
+}

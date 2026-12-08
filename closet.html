@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image" href="shirt.ico" />
+    <meta name="viewport" content="width=506, initial-scale=1, user-scalable=no" />
+    <title>GLASSHEAD STORE</title>
+
+    <script src="https://code.jquery.com/jquery-3.6.3.min.js" integrity="sha256-pvPw+upLPUjgMXY0G+8O0xUf+/Im1MZjXxxgOcBQBXU=" crossorigin="anonymous"></script>
+
+    <script type="module" src="closet.js" async></script>
+
+    <link rel="stylesheet" type="text/css" href="style.css">
+
+
+    
+  
+
+
+</head>
+
+  <body>
+
+    <div id="chat-box" style="display:none;position:absolute;background:rgb(252, 156, 156);color:black;border:1px solid black;padding:5px;">
+      Instrumental by Vic Zinner
+  </div>
+    <embed src="audio/on.mp3">
+    
+
+    <div class="GUIWIN">
+
+
+    <div class="menustuff">
+
+      <div id="music" class="music"><strong>MUSIC</strong></div>
+  
+      
+  
+      <div class="back" id="back"><strong>BACK HOME</strong></div>
+  
+
+
+
+    </div>
+    <!-- =======================================main================================================ -->
+ 
+ 
+    <div class="mainGUI" id="mainGUI">
+
+<div id='collection-component-1687254827412'></div>
+<script type="text/javascript">
+
+
+(function () {
+  var scriptURL = 'https://sdks.shopifycdn.com/buy-button/latest/buy-button-storefront.min.js';
+  if (window.ShopifyBuy) {
+    if (window.ShopifyBuy.UI) {
+      ShopifyBuyInit();
+    } else {
+      loadScript();
+    }
+  } else {
+    loadScript();
+  }
+  function loadScript() {
+    var script = document.createElement('script');
+    script.async = true;
+    script.src = scriptURL;
+    (document.getElementsByTagName('head')[0] || document.getElementsByTagName('body')[0]).appendChild(script);
+    script.onload = ShopifyBuyInit;
+  }
+  function ShopifyBuyInit() {
+    var client = ShopifyBuy.buildClient({
+      domain: '429304.myshopify.com',
+      storefrontAccessToken: '15398241e154b6070c382b52868c82de',
+    });
+    ShopifyBuy.UI.onReady(client).then(function (ui) {
+      ui.createComponent('collection', {
+        id: '449048281396',
+        node: document.getElementById('collection-component-1687254827412'),
+        moneyFormat: '%24%7B%7Bamount%7D%7D',
+        options: {
+  "product": {
+    "styles": {
+      
+      "product": {
+        "background-color": "rgba(255, 255, 255, 0.466)",
+        "border": "2px solid black",
+        "padding": "5px",
+        "@media (min-width: 601px)": {
+          "max-width": "calc(25% - 20px)",
+          "margin-left": "20px",
+          "margin-bottom": "50px",
+          "width": "calc(25% - 20px)",
+          "border": "1px dashed black" // Add this line to include the dashed black border
+        
+        }
+      },
+      "button": {
+        "color": "#000000",
+        "font-family": "Gill Sans, sans-serif",
+        "font-size": "16px",
+        "padding-top": "16px",
+        "padding-bottom": "16px",
+        ":hover": {
+          "background-color": "#e583e6"
+        },
+        "background-color": "#fe91ff",
+        ":focus": {
+          "background-color": "#e583e6"
+        }
+      },
+      "quantityInput": {
+        "color": "#000000",
+        "font-size": "16px",
+        "padding-top": "16px",
+        "padding-bottom": "16px"
+      }
+    },
+    "buttonDestination": "modal",
+    "contents": {
+      "options": false
+    },
+    "width": "380px",
+    "text": {
+      "button": "View Swagger"
+    }
+  },
+  "productSet": {
+
+    "styles": {
+      "products": {
+        "@media (min-width: 601px)": {
+          "margin-left": "-20px"
+        }
+      }
+    }
+  },
+  "modalProduct": {
+    
+    "contents": {
+      "img": false,
+      "imgWithCarousel": true,
+      "button": false,
+      "buttonWithQuantity": true
+    },
+    "styles": {
+      "product": {
+        
+        "@media (min-width: 601px)": {
+          "max-width": "100%",
+          "margin-left": "0px",
+          "margin-bottom": "0px"
+        }
+      },
+      "button": {
+        "font-family": "Gill Sans, sans-serif",
+        "font-size": "16px",
+        "padding-top": "16px",
+        "padding-bottom": "16px",
+        ":hover": {
+          "background-color": "#e583e6"
+        },
+        "background-color": "#fe91ff",
+        ":focus": {
+          "background-color": "#e583e6"
+        }
+      },
+      "quantityInput": {
+        "font-size": "16px",
+        "padding-top": "16px",
+        "padding-bottom": "16px"
+      },
+      "title": {
+        "color": "#000000"
+      },
+      "price": {
+        "color": "#000000"
+      },
+      "compareAt": {
+        "color": "#000000"
+      },
+      "unitPrice": {
+        "color": "#000000"
+      },
+      "description": {
+        "color": "#000000"
+      }
+    },
+    "text": {
+      "button": "Add to cart"
+    }
+  },
+  "modal": {
+    "styles": {
+      "modal": {
+        "background-color": "#fffad6"
+        
+      }
+    }
+  },
+  "option": {
+    "styles": {
+      "label": {
+        "color": "#000000"
+        
+      }
+    }
+  },
+  "cart": {
+    "styles": {
+      "button": {
+        "font-family": "Gill Sans, sans-serif",
+        "font-size": "16px",
+        "padding-top": "16px",
+        "padding-bottom": "16px",
+        ":hover": {
+          "background-color": "#e583e6"
+        },
+        "background-color": "#fe91ff",
+        ":focus": {
+          "background-color": "#e583e6"
+        }
+      },
+      "title": {
+        "color": "#000000"
+      },
+      "header": {
+        "color": "#000000"
+      },
+      "lineItems": {
+        "color": "#000000"
+      },
+      "subtotalText": {
+        "color": "#000000"
+      },
+      "subtotal": {
+        "color": "#000000"
+      },
+      "notice": {
+        "color": "#000000"
+      },
+      "currency": {
+        "color": "#000000"
+      },
+      "close": {
+        "color": "#000000",
+        ":hover": {
+          "color": "#000000"
+        }
+      },
+      "empty": {
+        "color": "#000000"
+      },
+      "noteDescription": {
+        "color": "#000000"
+      },
+      "discountText": {
+        "color": "#000000"
+      },
+      "discountIcon": {
+        "fill": "#000000"
+      },
+      "discountAmount": {
+        "color": "#000000"
+      },
+      "cart": {
+        "background-color": "#feffde"
+      },
+      "footer": {
+        "background-color": "#feffde"
+      }
+    },
+    "text": {
+      "title": "CART",
+      "notice": "Shipping is added at checkout.",
+      "button": "Finish & Pay",
+      "noteDescription": "Special instructions and or personal message to GLASSHEAD"
+    },
+    "contents": {
+      "note": true
+    }
+  },
+  "toggle": {
+    "styles": {
+      "toggle": {
+        "font-family": "Gill Sans, sans-serif",
+        "background-color": "#fe91ff",
+        ":hover": {
+          "background-color": "#e583e6"
+        },
+        ":focus": {
+          "background-color": "#e583e6"
+        }
+      },
+      "count": {
+        "font-size": "16px"
+      }
+    }
+  },
+  "lineItem": {
+    "styles": {
+      "variantTitle": {
+        "color": "#000000"
+      },
+      "title": {
+        "color": "#000000"
+      },
+      "price": {
+        "color": "#000000"
+      },
+      "fullPrice": {
+        "color": "#000000"
+      },
+      "discount": {
+        "color": "#000000"
+      },
+      "discountIcon": {
+        "fill": "#000000"
+      },
+      "quantity": {
+        "color": "#000000"
+      },
+      "quantityIncrement": {
+        "color": "#000000",
+        "border-color": "#000000"
+      },
+      "quantityDecrement": {
+        "color": "#000000",
+        "border-color": "#000000"
+      },
+      "quantityInput": {
+        "color": "#000000",
+        "border-color": "#000000"
+        
+      }
+    }
+  }
+},
+      });
+    });
+  }
+})();
+
+</script>
+<script>
+/* Closet menu: compact rows that fit as many products as the window allows */
+(function () {
+  var HOST = 'collection-component-1687254827412';
+  var CSS = '' +
+    '.shopify-buy__collection-products{display:grid !important;grid-template-columns:repeat(auto-fill,minmax(max(var(--cw,150px),calc((100% - 8px) / 2)),1fr));gap:8px;margin:0 !important;padding:0 !important}' +
+    '.shopify-buy__product{display:flex !important;flex-direction:column;align-items:center;text-align:center;margin:0 !important;width:100% !important;min-width:0 !important;max-width:none !important;padding:5px !important;box-sizing:border-box;border:none !important;box-shadow:none !important}' +
+    '.shopify-buy__product-img-wrapper{width:100% !important;margin:0 !important}' +
+    '.shopify-buy__product__variant-img{width:100% !important;height:auto !important;aspect-ratio:1/1;object-fit:cover}' +
+    '.shopify-buy__product__title{font-size:13px !important;margin:4px 0 2px !important;text-align:center}' +
+    '.shopify-buy__product__price{margin:0 0 4px !important;font-size:12px}' +
+    '.shopify-buy__btn-wrapper{margin:0 !important}' +
+    '.shopify-buy__btn{padding:6px 10px !important;font-size:13px !important;width:auto !important}' +
+    'html.row .shopify-buy__collection-products{grid-template-columns:none !important;grid-auto-flow:column;grid-auto-columns:var(--cw,118px)}' +
+    'html.row .shopify-buy__product__title{font-size:12px !important}' +
+    // the picture is clickable (same as View Swagger) and wiggles a little while hovered
+    '.shopify-buy__product-img-wrapper{cursor:pointer}' +
+    '@keyframes closet-wiggle{0%{transform:rotate(0)}20%{transform:rotate(-3deg) scale(1.03)}45%{transform:rotate(2.5deg) scale(1.03)}70%{transform:rotate(-1.5deg) scale(1.03)}100%{transform:rotate(0) scale(1.03)}}' +
+    '.shopify-buy__product-img-wrapper:hover .shopify-buy__product__variant-img{animation:closet-wiggle .45s ease-in-out}';
+
+  function frame() {
+    var h = document.getElementById(HOST);
+    return h && h.querySelector('iframe');
+  }
+  function apply() {
+    var f = frame(), d;
+    try { d = f && f.contentDocument; } catch (e) { return; }
+    if (!d || !d.head || !d.body) return;
+    if (!d.__imgClick) {   // clicking a product picture = pressing its View Swagger button
+      d.__imgClick = true;
+      d.addEventListener('click', function (e) {
+        var wrap = e.target && e.target.closest && e.target.closest('.shopify-buy__product-img-wrapper');
+        if (!wrap) return;
+        var btn = wrap.closest('.shopify-buy__product').querySelector('.shopify-buy__btn');
+        if (btn && !btn.contains(e.target)) btn.click();
+      });
+    }
+    var st = d.getElementById('closet-fit');
+    if (!st) { st = d.createElement('style'); st.id = 'closet-fit'; st.textContent = CSS; d.head.appendChild(st); }
+    // thumbnail scales with window height: short windows get smaller rows (more rows visible)
+    var row = window.matchMedia('(max-width: 506px)').matches;   // phones: ONE horizontal row, scroll sideways
+    var cw = row ? 118 : Math.max(95, Math.min(135, Math.round(window.innerHeight * 0.16)));
+    d.documentElement.style.setProperty('--cw', cw + 'px');
+    d.documentElement.classList.toggle('row', row);
+    var n = d.querySelectorAll('.shopify-buy__product').length;
+    f.style.width = row && n ? (n * (cw + 8)) + 'px' : '100%';
+    f.style.height = d.body.scrollHeight + 'px';
+    fitPanel(d, row);
+  }
+  // desktop: the panel shows two rows of clothes (scroll for the rest) so the store man stays in view
+  function fitPanel(d, row) {
+    var gui = document.getElementById('mainGUI');
+    if (!gui) return;
+    if (row) { gui.style.removeProperty('height'); gui.style.removeProperty('max-height'); return; }
+    var cards = d.querySelectorAll('.shopify-buy__product');
+    if (cards.length < 2) return;
+    var tops = [], bottom = 0;
+    cards.forEach(function (c) {
+      var r = c.getBoundingClientRect();
+      var t = Math.round(r.top);
+      if (tops.indexOf(t) < 0) tops.push(t);
+      if (tops.indexOf(t) < 2 && r.bottom > bottom) bottom = r.bottom;   // bottom of the 2nd row
+    });
+    if (!bottom) return;
+    var pad = 14;                                    // panel padding + borders
+    var h = Math.min(Math.ceil(bottom) + pad, window.innerHeight - 170);
+    gui.style.setProperty('height', h + 'px', 'important');
+    gui.style.setProperty('max-height', h + 'px', 'important');
+  }
+  function watch() {
+    var h = document.getElementById(HOST);
+    if (!h) return setTimeout(watch, 300);
+    new MutationObserver(function () { setTimeout(apply, 50); }).observe(h, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] });
+    var n = 0, t = setInterval(function () { apply(); if (++n > 40) clearInterval(t); }, 250);
+  }
+  window.addEventListener('resize', apply);
+  window.matchMedia('(max-width: 506px)').addEventListener('change', apply);
+  watch();
+})();
+</script>
+<script>
+/* Product popup: hover the big image for a full-size view; mouse wheel zooms in/out, mouse moves the view */
+(function () {
+  var MIN = 1, MAX = 6, START = 1.8, STEP = 0.0015;   // zoom is a multiple of 'whole photo fits the preview'
+  var wired = new WeakSet();
+
+  function hiRes(src) {
+    return src.replace(/_\d+x\d*(?=\.\w+(\?|$))/, '').replace(/^\/\//, 'https://');
+  }
+
+  function wire(frame) {
+    var d;
+    try { d = frame.contentDocument; } catch (e) { return; }
+    if (!d || !d.body || wired.has(d)) return;
+    wired.add(d);
+
+    var st = d.createElement('style');
+    st.textContent =
+      '.sw-preview{position:fixed;display:none;z-index:50;pointer-events:none;box-sizing:border-box;border:3px solid #111;box-shadow:6px 6px 0 #fe91ff;background-repeat:no-repeat;background-color:#8a8a92;overflow:hidden}' +
+      '.sw-preview.on{display:block}' +
+      '.sw-preview.checker{background-color:var(--c1,#7a7a82);background-image:conic-gradient(var(--c1,#7a7a82) 25%,var(--c2,#92929a) 0 50%,var(--c1,#7a7a82) 0 75%,var(--c2,#92929a) 0);background-size:28px 28px}' +
+      '.sw-preview-chip{position:absolute;left:10px;bottom:10px;font:700 13px Arial,sans-serif;letter-spacing:.3px;background:#111;color:#fff;padding:5px 10px;border:2px solid #fff;z-index:2}' +
+      '.shopify-buy__product__variant-img,.main-image-wrapper{cursor:zoom-in}' +
+      '.main-image-wrapper .carousel-button{cursor:pointer}' +
+      /* the title + price boxes are drawn across the top of the photo and used to swallow the hover there: let the mouse pass through them */
+      '.shopify-buy__product__title,.shopify-buy__product__price{pointer-events:none}';
+    d.head.appendChild(st);
+
+    /* ---- readability / formatting for the product popup ---- */
+    var ps = d.createElement('style');
+    ps.textContent =
+      '.shopify-buy__product{font-family:Arial,Helvetica,sans-serif;color:#111}' +
+      '.shopify-buy__layout-horizontal .shopify-buy__product__title{font-size:30px !important;line-height:1.15 !important;font-weight:700 !important;color:#111 !important;margin:0 0 10px !important;letter-spacing:0 !important;text-transform:none !important}' +
+      '.shopify-buy__product__price{margin:0 0 18px !important}' +
+      '.shopify-buy__product__actual-price{display:inline-block;font-size:24px !important;font-weight:700 !important;color:#111 !important;background:#fe91ff;padding:2px 12px;border:2px solid #111}' +
+      '.shopify-buy__option-select__select{font-size:16px !important;font-weight:600;color:#111 !important;background:#fff !important;border:2px solid #111 !important;border-radius:0 !important;height:46px !important;padding:0 40px 0 12px !important}' +
+      '.shopify-buy__option-select-wrapper{border:0 !important;background:transparent !important}' +
+      '.shopify-buy__quantity{font-size:18px !important;font-weight:700;color:#111 !important;border:2px solid #111 !important;border-right:0 !important;height:52px !important;border-radius:0 !important}' +
+      '.shopify-buy__quantity-container{border:0 !important}' +
+      '.shopify-buy__btn{font-family:Arial,Helvetica,sans-serif !important;font-size:18px !important;font-weight:700 !important;letter-spacing:.5px;color:#000 !important;background:#fe91ff !important;border:2px solid #111 !important;border-radius:0 !important;min-height:52px;box-shadow:3px 3px 0 #111;transition:transform .08s,box-shadow .08s,background .15s}' +
+      '.shopify-buy__btn:hover{background:#ff6bff !important}' +
+      '.shopify-buy__btn:active{transform:translate(2px,2px);box-shadow:1px 1px 0 #111}' +
+      '.shopify-buy__btn[disabled]{background:#ddd !important;color:#555 !important;box-shadow:none}' +
+      '.shopify-buy__btn-and-quantity{margin-bottom:20px !important}' +
+      '.shopify-buy__product-description{font-size:16px !important;line-height:1.55 !important;color:#1a1a1a !important;border-top:2px solid #111;padding-top:14px;margin-top:6px}' +
+      '.shopify-buy__product-description p{margin:0 0 10px !important}' +
+      '.shopify-buy__product-description ul.sw-list{margin:8px 0 0 !important;padding:0 !important;list-style:none}' +
+      '.shopify-buy__product-description ul.sw-list li{position:relative;padding:3px 0 3px 22px;margin:0}' +
+      '.shopify-buy__product-description ul.sw-list li:before{content:"";position:absolute;left:4px;top:.85em;width:8px;height:8px;background:#fe91ff;border:2px solid #111;box-sizing:border-box}' +
+      '.shopify-buy__layout-horizontal .shopify-buy__product__title,.shopify-buy__layout-horizontal .shopify-buy__product__price{position:relative;left:20px}' +
+      '.shopify-buy__product__variant-selectors{margin-bottom:14px !important}' +
+      '.shopify-buy__carousel{margin-top:10px !important}' +
+      '.shopify-buy__carousel-item{border:2px solid transparent;opacity:.7;transition:opacity .15s,border-color .15s}' +
+      '.shopify-buy__carousel-item:hover{opacity:1}' +
+      '.shopify-buy__carousel-item--selected{opacity:1 !important;border-color:#111 !important}' +
+      '.carousel-button-arrow{width:26px !important;height:26px !important;opacity:.85;filter:brightness(0)}' +
+      '.carousel-button:hover .carousel-button-arrow{opacity:1}' +
+      '.shopify-buy__btn--close{opacity:1 !important}';
+    d.head.appendChild(ps);
+
+    /* turn "intro. • bullet • bullet" into a paragraph + tidy bullet list (once per product) */
+    setInterval(function () {
+      var el = d.querySelector('.shopify-buy__product-description');
+      if (!el || el.getAttribute('data-sw') === el.innerHTML.length + '') return;
+      var parts = el.innerHTML.split('•');
+      if (parts.length < 2) { el.setAttribute('data-sw', el.innerHTML.length + ''); return; }
+      var intro = parts.shift().replace(/(<br\s*\/?>\s*)+$/i, '').replace(/^(\s*<br\s*\/?>)+/i, '').trim();
+      var items = parts.map(function (t) { return t.replace(/(<br\s*\/?>\s*)+$/i, '').trim(); }).filter(Boolean);
+      el.innerHTML = (intro ? '<p>' + intro + '</p>' : '') + '<ul class="sw-list"><li>' + items.join('</li><li>') + '</li></ul>';
+      el.setAttribute('data-sw', el.innerHTML.length + '');
+    }, 400);
+
+    /* ---- big preview window: appears over the buy options while the photo is hovered ---- */
+    var panel = null, chip = null, level = START, img = null, shownUrl = '', ratio = 1, geo = null;
+    var themes = {};
+
+    function ensure() {
+      if (panel && panel.isConnected) return;
+      panel = d.createElement('div'); panel.className = 'sw-preview';
+      chip = d.createElement('div'); chip.className = 'sw-preview-chip';
+      panel.appendChild(chip);
+      d.body.appendChild(panel);
+    }
+
+    // the preview sits on the right-hand side of the popup (title, price, options, description), inside the popup's edges
+    function place() {
+      var modal = d.querySelector('.shopify-buy__modal') || d.body;
+      var mr = modal.getBoundingClientRect();
+      var left = mr.left + 14, right = mr.right - 14, top = mr.top + 14, bottom = mr.bottom - 14;
+      var wrap = d.querySelector('.shopify-buy__product-img-wrapper');
+      if (wrap) { var wr = wrap.getBoundingClientRect(); if (right - (wr.right + 16) >= 220) left = wr.right + 16; }
+      geo = { left: left, top: top, width: Math.max(120, right - left), height: Math.max(120, bottom - top) };
+      panel.style.left = geo.left + 'px'; panel.style.top = geo.top + 'px';
+      panel.style.width = geo.width + 'px'; panel.style.height = geo.height + 'px';
+    }
+
+    // pick a backdrop that contrasts with the photo's own background (light photo -> dark, dark photo -> light, transparent -> grey checkerboard)
+    function applyTheme(t) {
+      panel.classList.toggle('checker', t.mode === 'checker');
+      if (t.mode === 'checker') {
+        // see-through photo: a checkerboard in the shade opposite to the item itself
+        var pair = t.subject < 0.38 ? ['#cfcbc3', '#e8e5de'] : t.subject > 0.66 ? ['#24242b', '#34343c'] : ['#7a7a82', '#92929a'];
+        panel.style.setProperty('--c1', pair[0]); panel.style.setProperty('--c2', pair[1]);
+        panel.style.backgroundColor = '';
+        return;
+      }
+      panel.style.backgroundColor = t.lum >= 0.5 ? '#17171d' : '#f1eee7';
+    }
+    function theme(url) {
+      if (themes[url]) { applyTheme(themes[url]); return; }
+      panel.classList.add('checker'); panel.style.backgroundColor = '';
+      panel.style.setProperty('--c1', '#7a7a82'); panel.style.setProperty('--c2', '#92929a');
+      var im = new d.defaultView.Image(); im.crossOrigin = 'anonymous';
+      im.onload = function () {
+        var res;
+        try {
+          var c = d.createElement('canvas'); c.width = c.height = 48;
+          var x = c.getContext('2d'); x.drawImage(im, 0, 0, 48, 48);
+          var px = x.getImageData(0, 0, 48, 48).data, sum = 0, n = 0, clear = 0, subj = 0, subjN = 0;
+          for (var i = 0; i < 48; i++) for (var j = 0; j < 48; j++) {
+            var k = (i * 48 + j) * 4;
+            var lum = (0.2126 * px[k] + 0.7152 * px[k + 1] + 0.0722 * px[k + 2]) / 255;
+            if (px[k + 3] >= 128) { subj += lum; subjN++; }
+            if (i > 1 && i < 46 && j > 1 && j < 46) continue;      // outer ring = the photo's own background
+            n++;
+            if (px[k + 3] < 128) { clear++; continue; }
+            sum += lum;
+          }
+          res = clear / n > 0.3
+            ? { mode: 'checker', subject: subjN ? subj / subjN : 0.5 }
+            : { mode: 'solid', lum: sum / Math.max(1, n - clear) };
+        } catch (e) { res = { mode: 'checker', subject: 0.5 }; }
+        themes[url] = res;
+        if (shownUrl === url) applyTheme(res);
+      };
+      im.onerror = function () { themes[url] = { mode: 'checker', subject: 0.5 }; };
+      im.src = url;
+    }
+
+    function paint(e) {
+      if (!geo) return;
+      var r = img.getBoundingClientRect();
+      var fx = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+      var fy = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
+      var inner = { w: geo.width - 6, h: geo.height - 6 };                       // minus the border
+      var bw, bh;
+      if (ratio >= inner.w / inner.h) { bw = inner.w; bh = inner.w / ratio; } else { bh = inner.h; bw = inner.h * ratio; }
+      var iw = bw * level, ih = bh * level;
+      // where the cursor is on the small photo decides which part of the big one you see (edges reach edges)
+      var ox = iw <= inner.w ? (inner.w - iw) / 2 : -(fx * (iw - inner.w));
+      var oy = ih <= inner.h ? (inner.h - ih) / 2 : -(fy * (ih - inner.h));
+      var size = iw + 'px ' + ih + 'px', pos = ox + 'px ' + oy + 'px';
+      panel.style.backgroundSize = size + ', ' + size;
+      panel.style.backgroundPosition = pos + ', ' + pos;
+      chip.textContent = level.toFixed(1) + '\u00d7   scroll to zoom';
+    }
+    // the photo AND the blank space around it (between the arrows) all count as 'over the photo'
+    function isMain(t) { return !!(t && t.closest && t.closest('.main-image-wrapper') && !t.closest('.carousel-button')); }
+
+    // make the preview show whatever photo is currently in the popup (also when you pick another colour while hovering)
+    function sync() {
+      ratio = (img.naturalWidth && img.naturalHeight) ? img.naturalWidth / img.naturalHeight : 1;
+      var thumb = img.currentSrc || img.src, url = hiRes(thumb);
+      if (url !== shownUrl) {
+        // sharp copy on top, the small one underneath so there is never a blank flash while it loads; both use the same size/position
+        panel.style.backgroundImage = 'url("' + url + '"), url("' + thumb + '")';
+        shownUrl = url; theme(url);
+      }
+    }
+    d.addEventListener('mouseover', function (e) {
+      if (!isMain(e.target)) return;
+      img = d.querySelector('.shopify-buy__product__variant-img');
+      if (!img) return;
+      ensure(); place(); sync();
+      panel.classList.add('on');
+      paint(e);
+    });
+    d.addEventListener('mousemove', function (e) {
+      if (!img || !panel || !panel.classList.contains('on')) return;
+      sync();
+      paint(e);
+    });
+    d.addEventListener('mouseout', function (e) {
+      if (!isMain(e.target)) return;
+      if (e.relatedTarget && isMain(e.relatedTarget)) return;   // still over the photo area (just moved between its parts)
+      if (panel) panel.classList.remove('on');
+    });
+    d.addEventListener('wheel', function (e) {
+      if (!img || !panel || !panel.classList.contains('on')) return;
+      e.preventDefault();
+      level = Math.min(MAX, Math.max(MIN, level * Math.exp(-e.deltaY * STEP)));
+      paint(e);
+    }, { passive: false });
+    window.addEventListener('resize', function () { if (panel && panel.classList.contains('on')) place(); });
+  }
+
+  function scan() {
+    document.querySelectorAll('iframe[name="frame-modal"]').forEach(wire);
+  }
+  new MutationObserver(scan).observe(document.documentElement, { childList: true, subtree: true });
+  setInterval(scan, 800);
+})();
+</script>
+
+
+
+      
+    </div>
+
+    </div>  
+  </div>
+      <div class="manbox">
+      <img class="manmouth" id="manmouth" src="images/manMouth.png" alt="">
+      <img class="manimage" id="manimage" src="images/storemanMAIN.png" alt="">
+      </div>
+
+    <div class="roombox" >
+        <img src="images/room.png" id="roombox" alt="">
+    </div>
+
+  </body>
+</html>

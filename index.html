@@ -1,0 +1,85 @@
+
+<!DOCTYPE html>
+
+<html lang="en">
+<head>
+
+    <title>GLASSHEAD</title>
+
+    <meta charset="UTF-8">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="stylesheet.css">
+    <link rel="manifest" href="/assets/manifest-CkVYLVqT.json">
+    <link rel="icon" type="image/x-icon" href="head.ico">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.11.4/gsap.min.js"></script>
+        
+ 
+    <script src="https://code.jquery.com/jquery-3.6.3.min.js" integrity="sha256-pvPw+upLPUjgMXY0G+8O0xUf+/Im1MZjXxxgOcBQBXU=" crossorigin="anonymous"></script>
+  <script type="module" crossorigin src="/assets/index-P2Xu9kJm.js"></script>
+</head>
+
+
+
+
+<body> 
+
+    <meta name="viewport" 
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=0">
+
+    
+    <div class="yes" ></div> 
+    <div class="tits">
+        
+        
+        <h3>loading head.glass!!!!</h3>
+        <div class="loader" id="loader">Load Complete!</div>
+        <img src="./imges/memeload.gif" alt="">
+
+    </div>
+
+    <style type="text/css">:not(input):not(textarea){-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-text-size-adjust:none;-webkit-padding-start:0%}</style>
+    
+
+    
+
+    <canvas id="cum" class="webgl"></canvas>
+    
+    <script type="text/javascript" src="HTMLJAVA.js"></script>
+
+
+   
+</body>
+
+
+
+<script>
+    
+    $('.tits').css('margin-top', '-120px')
+    
+    
+    
+    var userAgent = navigator.userAgent;
+    
+
+    
+    
+    // add ?mobile to the URL to force mobile mode on desktop (for testing)
+    var forceMobile = new URLSearchParams(location.search).has('mobile');
+
+    if (forceMobile || /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(userAgent)) {
+        
+        var script = document.createElement("script");
+        script.src = "mobileScript.js";
+        script.type="module"
+        document.body.appendChild(script);
+        
+    } else {
+       var script = document.createElement("script");
+        script.src = "script.js";
+        script.type="module"
+        document.body.appendChild(script);
+    }
+</script>
+
+</html>
