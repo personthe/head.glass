@@ -2617,32 +2617,13 @@ let doorScene = null     // the room-side cutscene while it runs
 let grassWorld = null    // { scene, camera, active, shownAt } once the grass file has loaded
 let grassPromise = null
 
-// loads the grass file + sky once. The grass was baked (its light is painted into the picture), so every material
-// becomes a plain unlit one that just shows its picture.
+// loads the grass world once (public/grassWorld.js: the dreamy look, swaying grass, rippling water, walking).
 function loadGrassWorld() {
     if (grassPromise) return grassPromise
     grassPromise = (async () => {
-        const gltf = await gltfLoader.loadAsync(GRASS.file)
-        const sky = await new THREE.TextureLoader().loadAsync(GRASS.sky)
-        sky.mapping = THREE.EquirectangularReflectionMapping
-        sky.encoding = THREE.sRGBEncoding   // (this three.js version has no `colorSpace`: `encoding` is the same thing)
-        const grassScene = new THREE.Scene()
-        grassScene.background = sky
-        gltf.scene.traverse((o) => {
-            if (o.name === 'skybox') o.visible = false   // the sky is now the scene background
-            if (!o.isMesh) return
-            const flat = (m) => new THREE.MeshBasicMaterial({
-                name: m.name, map: m.map || null, color: m.color ? m.color.clone() : 0xffffff,
-                transparent: m.transparent, opacity: m.opacity, alphaTest: m.alphaTest || 0, side: m.side,
-            })
-            o.material = Array.isArray(o.material) ? o.material.map(flat) : flat(o.material)
-        })
-        grassScene.add(gltf.scene)
-        const c = GRASS.camera
-        const grassCamera = new THREE.PerspectiveCamera(c.fov, window.innerWidth / window.innerHeight, 0.05, 400)
-        grassCamera.position.set(...c.position)
-        grassCamera.lookAt(...c.lookAt)
-        grassWorld = { scene: grassScene, camera: grassCamera, active: false, shownAt: 0 }
+        const { createGrassWorld } = await import('./grassWorld.js')
+        const world = await createGrassWorld({ renderer, gltfLoader, file: GRASS.file, skyFile: GRASS.sky, view: GRASS.camera })
+        grassWorld = Object.assign(world, { active: false, shownAt: 0 })
         return grassWorld
     })()
     grassPromise.catch((e) => { console.error('[grass] could not load', e); grassPromise = null })
@@ -2776,14 +2757,24 @@ let chatStarted = false
 function startChat() {
     if (chatStarted) return
     chatStarted = true
-    import('./pictochat.js').then((m) => m.startPictoChat({ url: chatServerUrl() })).catch((e) => console.error('[chat] could not start', e))
+    import('./pictochat.js').then((m) => {
+        const chat = m.startPictoChat({
+            url: chatServerUrl(),
+            onHome: () => { location.href = location.pathname },                       // HOME = back to the room
+            onPeer: (name, colour, p) => grassWorld && grassWorld.setPeer(name, colour, p),   // other people walking on the grass
+            onPeerRename: (from, to) => grassWorld && grassWorld.renamePeer(from, to),
+            onPeersReset: () => grassWorld && grassWorld.clearPeers(),
+        })
+        if (grassWorld) {
+            grassWorld.onUi = (hidden) => chat.setHidden(hidden)                         // walking (glasshead cheat) hides the windows
+            grassWorld.onLocalPos = (p) => chat.sendPos(p)                               // ...and shows you to everybody in the chat
+        }
+    }).catch((e) => console.error('[chat] could not start', e))
 }
 
-function updateGrassWorld() {
+function updateGrassWorld(dt) {
     const g = grassWorld
-    const aspect = window.innerWidth / window.innerHeight
-    if (g.camera.aspect !== aspect) { g.camera.aspect = aspect; g.camera.updateProjectionMatrix() }
-    renderer.render(g.scene, g.camera)
+    g.update(dt)
     const clear = easeSine((performance.now() - g.shownAt) / 1000 / DOOR_SCENE.whiteOutTime)
     whiteFade.style.opacity = String(1 - clear)
 }
@@ -3794,6 +3785,7 @@ window.addEventListener('keydown', (event) => {
     freeCam.typed = (freeCam.typed + event.key.toLowerCase()).slice(-FREE_CAM.code.length)
     if (freeCam.typed === FREE_CAM.code) {
         freeCam.typed = ''
+        if (grassWorld && grassWorld.active) { grassWorld.startWalk(); return }   // on the grass: walk around there instead
         enterFreeCam()
     }
 })
@@ -3980,7 +3972,7 @@ function animate() {
     titleLookTarget.z = camera.position.z
     if (titleText) titleText.lookAt(titleLookTarget)
 
-    if (grassWorld && grassWorld.active) { updateGrassWorld(); return }   // we have left the room: only the grass is drawn
+    if (grassWorld && grassWorld.active) { updateGrassWorld(dt); return }   // we have left the room: only the grass is drawn
 
     updateHeadPhysics(dt)
     if (!doorScene) updateHover(dt)
