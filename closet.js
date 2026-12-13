@@ -636,7 +636,7 @@ $(document).on('keydown', event => {
   const feetGap = (IMG - BODY_BOTTOM) * k;         // empty space under his feet in the image (~97px)
   const MARGIN_TOP = 20, MARGIN_BOTTOM = 14;
   function fit() {
-    const s = Math.min(1, (window.innerHeight - MARGIN_TOP - MARGIN_BOTTOM) / bodyH);
+    const s = Math.min(1, (window.innerHeight / (window.shopZoom || 1) - MARGIN_TOP - MARGIN_BOTTOM) / bodyH);   // (in the zoomed page's own pixels on big screens)
     const root = document.documentElement.style;
     root.setProperty('--ms', s.toFixed(3));
     root.setProperty('--manBottom', (MARGIN_BOTTOM - feetGap * s).toFixed(1) + 'px');

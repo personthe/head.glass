@@ -13,10 +13,12 @@
 //  Everything lives in its own sealed-off box (a shadow root), so the page's own styles can't bend it out of shape.
 //  Talks to server/chat-server.mjs or the Cloudflare worker. What other people send is shown as text / a picture, never as HTML.
 // =====================================================================
+import { DEFAULT_CHARACTER, PART_SIZES, HAIR_OFFSET, OLD_HAIR_SIZE } from './characterDefault.js'
+
 const DRAW_W = 230, DRAW_H = 80, LINE = 16                  // smallest message box: 230 x 80 little pixels (it grows with the Message window), lines are 16 tall
 const MAX_DRAW = 700                                         // the server takes drawings up to 700 x 700 little pixels
 const SAVED_KEY = 'gh-chat-saved', MAX_SAVED = 40
-const MAX_NAME = 10, MAX_TEXT = 200
+const MAX_NAME = 20, MAX_TEXT = 200
 const COLORS = ['#f08a00', '#e0405a', '#2fa84f', '#3a6fd8', '#9a4fd0', '#10a3a3', '#b8703a', '#d04fa0']   // one per person
 const PALETTE = ['#000000', '#555555', '#999999', '#ffffff', '#e0182d', '#f08a00', '#f5d60a', '#7ad000', '#10a050', '#10b8c8', '#2a64e0', '#7a3fd0', '#e04fb0', '#8a5a2a', '#ffb0a0', '#a0e0ff']
 const ROOMS = ['A', 'B', 'C', 'D']           // (only one chat for now: you join the first room that has space)
@@ -36,7 +38,7 @@ canvas,img.draw{image-rendering:pixelated;image-rendering:crisp-edges}
 .bar{display:flex;align-items:center;height:24px;padding:0 8px;background:#f2a623;color:#fff;font-size:13px;font-weight:bold;text-shadow:0 1px 0 rgba(0,0,0,.35);touch-action:none}
 .bar .grip{margin-left:auto;opacity:.7;letter-spacing:-2px}
 .body{display:block;position:relative;flex:1;min-height:0}
-.rz{position:absolute;right:0;bottom:0;width:16px;height:16px;z-index:6;touch-action:none;background:linear-gradient(135deg,transparent 0 50%,#f2a623 50% 60%,transparent 60% 70%,#f2a623 70% 80%,transparent 80%)}
+.rz{position:absolute;right:0;bottom:0;width:16px;height:16px;z-index:20;touch-action:none;border-top-left-radius:4px;background:linear-gradient(135deg,transparent 0 50%,#f2a623 50% 60%,transparent 60% 70%,#f2a623 70% 80%,transparent 80%),#f7f7f4}
 .layer{display:block}
 button{font:inherit;color:#222}
 /* name window */
@@ -50,9 +52,13 @@ button{font:inherit;color:#222}
 .btn:active{background:#f6c860}
 /* feed */
 .feed{display:block;height:100%;overflow:auto;padding:6px;background:#a9a9a9 repeating-linear-gradient(to bottom,#a0a0a0 0 2px,#b3b3b3 2px 4px)}
-.feed::-webkit-scrollbar{width:10px}
+.feed::-webkit-scrollbar,.who::-webkit-scrollbar,.savedwin .body::-webkit-scrollbar{width:10px;height:10px}
+.feed::-webkit-scrollbar-thumb,.who::-webkit-scrollbar-thumb,.savedwin .body::-webkit-scrollbar-thumb{background:#f2a623;border-radius:5px}
+.feed::-webkit-scrollbar-track:vertical,.who::-webkit-scrollbar-track:vertical,.savedwin .body::-webkit-scrollbar-track:vertical{margin-bottom:18px}
+.feed::-webkit-scrollbar-track:horizontal,.who::-webkit-scrollbar-track:horizontal,.savedwin .body::-webkit-scrollbar-track:horizontal{margin-right:18px}
+.feed::-webkit-scrollbar-corner,.who::-webkit-scrollbar-corner{background:transparent}
 .feed::-webkit-scrollbar-thumb{background:#f2a623;border-radius:5px}
-.mini{position:fixed;right:10px;top:12vh;width:300px;height:62vh;display:none;overflow-y:auto;padding:6px;pointer-events:none;background:rgba(20,18,30,.28);border:1px solid rgba(255,255,255,.35);border-radius:8px;scrollbar-width:none;-webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 12%)}
+.mini{transition:opacity .6s;opacity:0;position:fixed;right:10px;top:12vh;width:300px;height:62vh;display:none;overflow-y:auto;padding:6px;pointer-events:none;background:rgba(20,18,30,.28);border:1px solid rgba(255,255,255,.35);border-radius:8px;scrollbar-width:none;-webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 12%)}
 .mini::-webkit-scrollbar{display:none}
 .mini>:first-child{margin-top:60vh}
 .mini .line{font-size:11px;line-height:15px;padding:1px 6px;margin-bottom:4px;background:rgba(5,5,5,.6);border-color:rgba(255,255,255,.4)}
@@ -62,6 +68,35 @@ button{font:inherit;color:#222}
 .when{position:absolute;right:4px;top:2px;z-index:3;font-size:10px;line-height:12px;color:#666;background:rgba(255,255,255,.85);padding:0 4px;border-radius:4px;pointer-events:none;white-space:nowrap}
 .line .when{position:static;float:right;margin-left:8px;background:none;color:#aaa}
 .mini .when{font-size:9px}
+.charbtn{flex:none!important;height:26px;font-size:11px;color:#5a2a9a!important;background:linear-gradient(#f6f0ff,#e4d8f6)!important;border-color:#8a6ab0!important}
+.charwin .body{display:flex;gap:6px;padding:6px}
+.charmain{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;gap:4px}
+.charhead{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.tab2{border:1px solid #6b4a00;background:#fff;border-radius:6px 6px 0 0;padding:2px 12px;font-size:12px}
+.tab2.on{background:#f2a623;color:#fff;font-weight:bold}
+.chartip{font-size:11px;font-style:italic;color:#7a6a9a;margin-left:6px}
+.mini-btn{border:1px solid #aaa;background:#fff;border-radius:5px;font-size:10px;padding:1px 6px;margin-left:auto}
+.mirrortog{margin-left:auto;display:flex;align-items:center;gap:4px;font-size:11px;border:1px solid #aaa;background:#fff;border-radius:10px;padding:1px 8px 1px 3px;color:#555}
+.mirrortog i{width:22px;height:12px;border-radius:6px;background:#ccc;position:relative;display:block;transition:background .15s}
+.mirrortog i:after{content:'';position:absolute;left:1px;top:1px;width:10px;height:10px;border-radius:50%;background:#fff;transition:left .15s}
+.mirrortog.on{color:#000;border-color:#f2a623}
+.mirrortog.on i{background:#f2a623}
+.mirrortog.on i:after{left:11px}
+.charpeek{position:absolute;right:4px;bottom:4px;display:flex;flex-direction:column;align-items:center;gap:1px;padding:3px 4px 4px;border:1px solid #ddd;border-radius:6px;background:rgba(255,255,255,.85);z-index:3}
+.charpeek span{font-size:9px;color:#888}
+.charpeek canvas{image-rendering:pixelated;display:block}
+.charstage{position:relative;flex:1;min-height:0;overflow:hidden;border:1px solid #ddd;border-radius:6px;background:#fbfbf8}
+.charbox{position:absolute;display:block;border:2px solid #8a8ab8;border-radius:3px;box-sizing:content-box;margin:-2px 0 0 -2px;background:#fff repeating-linear-gradient(to right,transparent 0 calc(var(--z)*4 - 1px),#e3e7f2 calc(var(--z)*4 - 1px) calc(var(--z)*4)),repeating-linear-gradient(to bottom,#fff 0 calc(var(--z)*4 - 1px),#e3e7f2 calc(var(--z)*4 - 1px) calc(var(--z)*4));touch-action:none}
+.charbox.hairbox{border-style:dashed;border-color:#b8a8d8}
+.charbox canvas{position:absolute;left:0;top:0;width:100%;height:100%;image-rendering:pixelated;pointer-events:none}
+.charbox canvas.charover{z-index:2}
+.charbox.headbox .charlabel{left:calc(100% + 6px);top:auto;bottom:2px;font-size:11px;font-weight:bold;color:#6a6aa8}
+.charbox.hairbox .charlabel{font-size:11px;font-weight:bold;color:#8a7ab8}
+.charbox canvas.charover{opacity:.95}
+.charlabel{position:absolute;left:2px;top:-14px;font-size:9px;color:#8a8ab8;white-space:nowrap;pointer-events:none}
+.charfoot{display:flex;align-items:center;gap:6px;justify-content:flex-end;flex-wrap:wrap;padding-right:14px}   /* (room for the resize corner) */
+.charnote{margin-right:auto;font-size:11px}
+.chartools{grid-template-rows:repeat(6,28px)!important}
 .line{display:block;margin:0 0 6px;padding:2px 8px;border-radius:6px;background:#050505;border:1px solid #cfcfcf;color:#fff;font-size:13px;line-height:18px;word-break:break-word}
 .line b{color:#e6e63a;font-weight:normal}
 .msg{display:block;width:max-content;position:relative;margin:0 0 6px;background:#fff repeating-linear-gradient(to bottom,transparent 0 calc(var(--k)*${LINE}px - 1px),#f6dcb4 calc(var(--k)*${LINE}px - 1px) calc(var(--k)*${LINE}px));border:2px solid var(--c);border-radius:7px;overflow:hidden}
@@ -76,7 +111,7 @@ button{font:inherit;color:#222}
 .compose .body{display:flex;padding:6px;gap:6px}
 .compose .tab.mine{pointer-events:auto}
 .compose .tab.mine:hover{background:#fff3dc}
-.rename{position:absolute;left:0;top:0;z-index:4;height:calc(var(--k)*13px + 2px);width:calc(var(--k)*80px);border:2px solid #f2a623;border-radius:7px 0 12px 0;font-size:calc(var(--k)*9px);padding:0 6px;outline:none;background:#fff;color:#000;-webkit-user-select:text;user-select:text}
+.rename{position:absolute;left:0;top:0;z-index:4;height:calc(var(--k)*13px + 2px);width:calc(var(--k)*130px);border:2px solid #f2a623;border-radius:7px 0 12px 0;font-size:calc(var(--k)*9px);padding:0 6px;outline:none;background:#fff;color:#000;-webkit-user-select:text;user-select:text}
 .tools{display:grid;grid-auto-flow:column;grid-template-rows:repeat(8,28px);grid-auto-columns:30px;gap:4px;height:100%;flex:none;align-content:start}   /* a short window: the icons go into more columns */
 .tool{display:flex;align-items:center;justify-content:center;width:30px;height:28px;flex:none;border:1px solid #aaa;border-radius:4px;background:#fff;font-size:15px;line-height:26px;text-align:center;padding:0}
 .tool svg{width:18px;height:18px;display:block}
@@ -130,6 +165,8 @@ const ICON = {
     save: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="2.5" y="4" width="15" height="13" rx="1.5" fill="#fff"/><path d="M4.5 15l3.8-4.5 2.7 3 2-2.2 3 3.7" fill="#bfe3ff"/><circle cx="7" cy="8" r="1.3" fill="#ffd34d"/><circle cx="18" cy="17" r="5" fill="#2fa84f" stroke="#fff" stroke-width="1.2"/><path d="M18 14.3v5.4M15.3 17h5.4" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg>',
     // load = a stack of your saved pictures (open your collection)
     load: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="8" y="2.5" width="13" height="11" rx="1.5" fill="#e8e8e8"/><rect x="5" y="5.5" width="13" height="11" rx="1.5" fill="#f4f4f4"/><rect x="2" y="8.5" width="13" height="11" rx="1.5" fill="#fff"/><path d="M3.8 17.5l3.2-3.8 2.3 2.5 1.7-1.8 2.4 3.1" fill="#bfe3ff"/><circle cx="6" cy="12" r="1.2" fill="#ffd34d"/></svg>',
+    // picker = an eyedropper (take a colour from anything on the screen)
+    picker: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="M14.5 6.5l3 3"/><path d="M13 5l1.8-1.8a2.3 2.3 0 0 1 3.2 0l2.8 2.8a2.3 2.3 0 0 1 0 3.2L19 11"/><path d="M12 7l5 5-8.5 8.5H6.5v-2.5z" fill="#fff"/><path d="M8.6 15.4l3.4 0-3 3H7.6v-1z" fill="var(--pick,#3a6fd8)" stroke="none"/><path d="M3 21l3.5-3.5"/></svg>',
 }
 const icon = (name) => { const t = document.createElement('template'); t.innerHTML = ICON[name]; return t.content.firstChild }
 
@@ -158,7 +195,8 @@ function hexToHsv(hex) {
     return { h: ((hh / 6) + 1) % 1, s: max ? d / max : 0, v: max }
 }
 
-export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename = () => {}, onPeersReset = () => {}, onSay = () => {} } = {}) {
+export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename = () => {}, onPeersReset = () => {}, onSay = () => {}, onPeerSkin = () => {}, onCharacter = () => {}, onBackToWalk = () => {} } = {}) {
+    // onPeerSkin(name, character): what somebody drew themselves as.  onCharacter(character): you saved your own
     // onSay(name, colour, drawing): somebody just sent a message (for the speech bubble over them on the grass)
     // onPeer(name, colour, [x, y, z, turn] or null): somebody is walking on the grass / stopped (see sendPos below)
     // ---------- the sealed box ----------
@@ -262,7 +300,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         const { body } = makeWindow('name', 'Enter your name', 'name', () => ({ x: Math.round(window.innerWidth / 2 - 150), y: Math.round(window.innerHeight * 0.3), w: 300 }))
         const input = h('input', '', { type: 'text', maxLength: MAX_NAME, placeholder: 'your name', spellcheck: false, autocomplete: 'off' })
         try { input.value = prefill || localStorage.getItem(NAME_KEY) || '' } catch (e) { input.value = prefill || '' }
-        const note = h('span', 'note' + (message ? ' err' : ''), { text: message || 'Up to 10 letters or numbers. Everybody sees this name, and it stays yours.' })
+        const note = h('span', 'note' + (message ? ' err' : ''), { text: message || 'Up to 20 letters or numbers. Everybody sees this name, and it stays yours.' })
         const ok = h('button', 'btn', { text: 'OK', type: 'button' })
         body.append(input, note, h('div', 'row', {}, [ok]))
         const go = () => {
@@ -313,7 +351,9 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             send({ t: 'join', room: ROOMS[triedRooms] })
             return
         }
+        if (m.t === 'skin') { if (me && m.name !== me.name) onPeerSkin(m.name, m.skin); return }
         if (m.t === 'joined') {
+            charReady.then(() => send({ t: 'skin', skin: packCharacter() }))   // tell the room what you look like
             me = m.you; members = m.members; mini.textContent = ''; showChat()
             for (const x of members) if (x.pos && x.name !== me.name) onPeer(x.name, colorOf(x.color), x.pos)
             return
@@ -323,7 +363,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         else if (m.t === 'exit') { members = members.filter((x) => x.name !== m.name); drawWho(); addLine('Now leaving ', m.name); onPeer(m.name, null, null) }
         else if (m.t === 'msg') {
             addToFeed(messageNode(m))
-            addToMini(messageNode(m, true))
+            addToMini(messageNode(m, true), m.old)        // (old messages from before you came don't make it pop up)
             if (!m.old && m.name !== me.name && m.img && SAFE_DRAWING.test(m.img)) {
                 const im = new Image()
                 im.onload = () => onSay(m.name, colorOf(m.color), cropDrawing(im) || m.img)
@@ -385,10 +425,16 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     // the see-through live chat on the right (shown while walking): newest at the bottom, keeps the last 120
     const mini = h('div', 'mini')
     shadow.appendChild(mini)
-    function addToMini(node) {
+    const MINI_SECONDS = 6        // the walking chat shows for this long after somebody says something, then fades away
+    let miniTimer = null
+    function addToMini(node, quiet) {
         mini.appendChild(node)
         while (mini.children.length > 120) mini.firstChild.remove()
         mini.scrollTop = mini.scrollHeight
+        if (quiet) return
+        mini.style.opacity = '1'
+        clearTimeout(miniTimer)
+        miniTimer = setTimeout(() => { mini.style.opacity = '0' }, MINI_SECONDS * 1000)
     }
     function addToFeed(node) {
         const atEnd = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 40
@@ -447,7 +493,40 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     }
 
     // =================== 3. THE MESSAGE WINDOW ===================
-    const tool = { mode: 'pen', color: '#000000', size: 2 }       // mode: pen | text | eraser
+    const tool = { mode: 'pen', color: '#000000', size: 2 }
+    // the colour picker (eyedropper): Chrome / Edge let you take the colour of any pixel on the screen, the 3D grass
+    // and the windows included. Other browsers: the next click on a drawing in a window takes its colour.
+    const toHex = (r, g, b) => '#' + [r, g, b].map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('')
+    function pickColour(done) {
+        if (window.EyeDropper) {
+            new window.EyeDropper().open().then((res) => {
+                let c = res && res.sRGBHex
+                const m = c && /^rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(c)
+                if (m) c = toHex(+m[1], +m[2], +m[3])
+                if (c && /^#[0-9a-f]{6}$/i.test(c)) { tool.color = c.toLowerCase(); done() }
+            }).catch(() => {})                 // Esc = no change
+            return
+        }
+        const once = (e) => {
+            window.removeEventListener('pointerdown', once, true)
+            const t = e.composedPath()[0]
+            let src = null
+            if (t && t.tagName === 'CANVAS') src = t
+            else if (t && t.tagName === 'IMG' && t.complete) src = t
+            if (!src) return
+            e.preventDefault(); e.stopPropagation()
+            const r = src.getBoundingClientRect()
+            const w = src.width || src.naturalWidth, hh = src.height || src.naturalHeight
+            const x = Math.floor((e.clientX - r.left) * w / r.width), y = Math.floor((e.clientY - r.top) * hh / r.height)
+            try {
+                const c = document.createElement('canvas'); c.width = 1; c.height = 1
+                const g = c.getContext('2d'); g.drawImage(src, x, y, 1, 1, 0, 0, 1, 1)
+                const d = g.getImageData(0, 0, 1, 1).data
+                if (d[3] > 0) { tool.color = toHex(d[0], d[1], d[2]); done() }
+            } catch (err) { /* a picture we may not read */ }
+        }
+        setTimeout(() => window.addEventListener('pointerdown', once, true), 0)
+    }       // mode: pen | text | eraser
     let ink = null, inkCtx = null, words = null, wordsCtx = null, paper = null
     let texts = []           // [{ x, y, color, size, text }] written with the text tool
     let current = null       // the text being typed right now
@@ -458,6 +537,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     let pw = DRAW_W, ph = DRAW_H      // size of the drawing (little pixels); follows the size of the Message window
     let myTab = null, nameBtn = null, renamingFrom = null, toolsEl = null
 
+    let composerSetMode = null
     function buildComposer(win, body) {
         paper = h('div', 'paper')
         words = h('canvas', '', { width: pw, height: ph })
@@ -482,19 +562,22 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         const eraser = tb('', 'eraser', () => setMode('eraser')); eraser.appendChild(icon('eraser'))
         tools.appendChild(h('div', 'sep'))
         const fillBtn = tb('', 'fill: click an area to pour colour into it', () => setMode('fill')); fillBtn.appendChild(icon('fill'))
-        const sizeBtn = tb('', 'pen / text size', () => togglePop('size')); sizeBtn.appendChild(icon('size'))
+        const sizeBtn = tb('\u25CF', 'pen / text size', () => togglePop('size'))
         const colorBtn = tb('', 'colour', () => togglePop('color'))
         const swatch = h('span', 'sw'); colorBtn.appendChild(swatch)
+        const pickBtn = tb('', 'colour picker: take the colour of anything on the screen (the windows or the 3D world)', () => pickColour(sync)); pickBtn.appendChild(icon('picker'))
         tools.appendChild(h('div', 'sep'))
         tb('clear', 'clear the message', clearAll).classList.add('word')
         tb('', 'save this drawing (add it to your saved drawings)', saveDrawing).appendChild(icon('save'))
         tb('', 'open your saved drawings', toggleSavedWindow).appendChild(icon('load'))
         function setMode(m) { tool.mode = m; if (m !== 'text') current = null; sync(); render() }
+        composerSetMode = setMode
         function sync() {
             pen.classList.toggle('on', tool.mode === 'pen'); txt.classList.toggle('on', tool.mode === 'text'); eraser.classList.toggle('on', tool.mode === 'eraser'); fillBtn.classList.toggle('on', tool.mode === 'fill')
-            fillBtn.style.setProperty('--fill', tool.color)
+            fillBtn.style.setProperty('--fill', tool.color); pickBtn.style.setProperty('--pick', tool.color)
             paper.classList.toggle('text', tool.mode === 'text')
             swatch.style.background = tool.color
+            sizeBtn.style.fontSize = Math.round(7 + Math.min(tool.size, 56) * 0.3) + 'px'   // the dot grows with the pen size
         }
         sync()
 
@@ -502,11 +585,12 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         const side = h('div', 'side')
         const sendBtn = h('button', 'big', { type: 'button', text: 'SEND' })
         const homeBtn = h('button', 'big home', { type: 'button', text: 'HOME', title: 'back to the room' })
-        sendBtn.addEventListener('click', sendMessage)
+        sendBtn.addEventListener('click', sendAndMaybeWalk)
         homeBtn.addEventListener('click', () => { if (onHome) onHome(); else location.href = '/' })
         nameBtn = h('button', 'big namebtn', { type: 'button', text: 'username', title: 'change your name' })
         nameBtn.addEventListener('click', () => startRename())
         side.append(sendBtn, homeBtn, nameBtn)
+        addCharButton()
 
         body.append(tools, paper, side)
         errLine = h('span', 'err')
@@ -659,10 +743,11 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     }
 
     // paint bucket: fills the area of one colour you click on (stops at lines of another colour)
-    function floodFill(x0, y0, hex) {
+    function floodFill(x0, y0, hex) { floodFillOn(inkCtx, pw, ph, x0, y0, hex) }
+    function floodFillOn(ctx, pw, ph, x0, y0, hex) {
         x0 = Math.floor(x0); y0 = Math.floor(y0)
         if (x0 < 0 || y0 < 0 || x0 >= pw || y0 >= ph) return
-        const img = inkCtx.getImageData(0, 0, pw, ph), d = img.data
+        const img = ctx.getImageData(0, 0, pw, ph), d = img.data
         const n = parseInt(hex.slice(1), 16), fr = n >> 16 & 255, fg = n >> 8 & 255, fb = n & 255
         const k0 = (y0 * pw + x0) * 4
         const tr = d[k0], tg = d[k0 + 1], tb = d[k0 + 2], ta = d[k0 + 3]
@@ -683,7 +768,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
                 if (y < ph - 1) { const v = (y + 1) * pw + x; if (!seen[v] && same(v * 4)) { if (!down) { stack.push([x, y + 1]); down = true } } else down = false }
             }
         }
-        inkCtx.putImageData(img, 0, 0)
+        ctx.putImageData(img, 0, 0)
     }
 
     function wireInk() {
@@ -805,16 +890,18 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     function typeChar(ch) {
         const total = texts.reduce((n, t) => n + t.text.length, 0)
         if (total >= MAX_TEXT) return
-        if (!current) {
-            const fontPx = 8 + tool.size * 1.5
-            const used = texts.length
-            current = { x: used ? 4 : tabWidth + 3, y: Math.min(ph - 2, LINE * (used + 1) - 4), color: tool.color, size: tool.size, text: '' }
-            if (fontPx > LINE) current.y = Math.min(ph - 2, fontPx + used * (fontPx + 2))
-            texts.push(current)
-        }
+        if (!current) newLine()
         current.text += ch
         caretOn = true
         render()
+    }
+    // a new line of text under the ones already there (the first one next to the name tab)
+    function newLine() {
+        const fontPx = 8 + tool.size * 1.5
+        const used = texts.length
+        current = { x: used ? 4 : tabWidth + 3, y: Math.min(ph - 2, LINE * (used + 1) - 4), color: tool.color, size: tool.size, text: '' }
+        if (fontPx > LINE) current.y = Math.min(ph - 2, fontPx + used * (fontPx + 2))
+        texts.push(current)
     }
     function backspace() {
         if (!current) current = texts[texts.length - 1] || null
@@ -836,6 +923,21 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         if (lowest < 0) return null                                    // nothing written or drawn
         // the whole box goes, so it looks in the chat exactly as big as your Message window's drawing area
         return { url: out.toDataURL('image/png'), text: texts.map((t) => t.text).join(' ').replace(/\s+/g, ' ').trim() }
+    }
+    // the chat was opened with Enter while walking: sending (Enter or SEND) also puts you back to walking
+    let walkChat = false
+    function startTyping() {
+        if (!me || !windows.compose) return
+        walkChat = true
+        focused = true
+        if (composerSetMode) composerSetMode('text')
+        if (!current) newLine()
+        caretOn = true
+        render()
+    }
+    function sendAndMaybeWalk() {
+        sendMessage()
+        if (walkChat) { walkChat = false; texts = texts.filter((t) => t.text); current = null; render(); onBackToWalk() }
     }
     function sendMessage() {
         if (!me || !inkCtx) return
@@ -918,6 +1020,299 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         input.addEventListener('blur', () => done(true))
     }
 
+    // =================== 4. THE CHARACTER WINDOW ===================
+    // Draw what you look like on the grass, part by part (with the same pen / eraser / fill / size / colour as the Message window).
+    // Front and back: the back starts as the front turned round, and follows it until you draw on the back yourself.
+    // Unlocked once you have used the glasshead cheat.
+    const CHAR_KEY = 'gh-chat-character', CHAR_ON_KEY = 'gh-chat-character-on'
+    const PARTS = Object.keys(PART_SIZES)
+    // where each box sits in the window (in little pixels). From the front the character's right arm / leg is on the left of the screen.
+    const CHAR_LAYOUT = {
+        front: { hair: [0, 8], head: [52, 31], armR: [16, 70], torso: [52, 68], armL: [92, 70], legR: [52, 108], legL: [71, 108] },
+        back:  { hair: [0, 8], head: [52, 31], armL: [16, 70], torso: [52, 68], armR: [92, 70], legL: [52, 108], legR: [71, 108] },
+    }
+    const CHAR_W = 128, CHAR_H = 146
+    const charCanvas = { front: {}, back: {} }
+    for (const side of ['front', 'back']) for (const p of PARTS) { const c = document.createElement('canvas'); [c.width, c.height] = PART_SIZES[p]; charCanvas[side][p] = c }
+    // mirrorBack: the back is the front turned round, kept up to date as you draw the front (the toggle top right).
+    // Drawing on the back yourself turns it off. backEdited is only kept so older saves / files still load.
+    let mirrorBack = true, mirrorTog = null, charPeek = null
+    let backEdited = {}, charSide = 'front', charZoom = 4, charUndo = [], charFocused = false, charBtn = null
+    const charUnlocked = () => { try { return localStorage.getItem(CHAR_ON_KEY) === '1' } catch (e) { return false } }
+    const drawUrl = (canvas, url) => new Promise((resolve) => {
+        const g = canvas.getContext('2d'); g.clearRect(0, 0, canvas.width, canvas.height)
+        if (!url || !SAFE_DRAWING.test(url)) return resolve()
+        const im = new Image()
+        im.onload = () => {
+            // hair drawn before was the head's size: move it to where it was on the head, in the bigger hair box
+            const old = canvas.width === PART_SIZES.hair[0] && canvas.height === PART_SIZES.hair[1] && im.width === OLD_HAIR_SIZE[0] && im.height === OLD_HAIR_SIZE[1]
+            g.drawImage(im, old ? HAIR_OFFSET[0] : 0, old ? HAIR_OFFSET[1] : 0); resolve()
+        }
+        im.onerror = () => resolve(); im.src = url
+    })
+    const hasInk = (c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) return true; return false }
+    function mirrorAll() { for (const p of PARTS) mirrorPart(p) }
+    function setMirror(on, note) {
+        mirrorBack = on
+        if (mirrorTog) mirrorTog.classList.toggle('on', on)
+        if (note) showCharNote(note, on)
+    }
+    function mirrorPart(p) {
+        const b = charCanvas.back[p], g = b.getContext('2d')
+        g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, b.width, b.height)
+        g.setTransform(-1, 0, 0, 1, b.width, 0); g.drawImage(charCanvas.front[p], 0, 0); g.setTransform(1, 0, 0, 1, 0, 0)
+    }
+    // the character as it is sent / kept: only the parts that have something drawn
+    function packCharacter() {
+        const out = { front: {}, back: {} }
+        for (const side of ['front', 'back']) for (const p of PARTS) if (hasInk(charCanvas[side][p])) out[side][p] = charCanvas[side][p].toDataURL('image/png')
+        return out
+    }
+    async function loadCharacter(data) {
+        data = data || DEFAULT_CHARACTER
+        await Promise.all(['front', 'back'].flatMap((side) => PARTS.map((p) => drawUrl(charCanvas[side][p], data[side] && data[side][p]))))
+        // which backs are your own: as saved; for the default man every part's back is his own, except the hair (there is none)
+        backEdited = typeof data.backEdited === 'object' && data.backEdited ? { ...data.backEdited } : {}
+        // mirror is on unless you turned it off: the default man keeps his own back until you draw on his front
+        setMirror(typeof data.mirrorBack === 'boolean' ? data.mirrorBack : true)
+        refreshCharWindow()
+    }
+    let savedCharacter = null
+    try { savedCharacter = JSON.parse(localStorage.getItem(CHAR_KEY) || 'null') } catch (e) {}
+    const charReady = loadCharacter(savedCharacter)
+    function saveCharacter() {
+        const packed = packCharacter()
+        try { localStorage.setItem(CHAR_KEY, JSON.stringify({ ...packed, mirrorBack })) } catch (e) { showCharNote('Could not save in this browser (no room left).'); return }
+        onCharacter(packed)
+        if (me) send({ t: 'skin', skin: packed })
+        showCharNote('Saved! This is you now.', true)
+    }
+
+    function unlockCharacter() {
+        try { localStorage.setItem(CHAR_ON_KEY, '1') } catch (e) {}
+        addCharButton()
+    }
+    function addCharButton() {
+        if (!charUnlocked() || !nameBtn || !nameBtn.parentNode || charBtn && charBtn.isConnected) return
+        charBtn = h('button', 'big charbtn', { type: 'button', text: 'character', title: 'draw what you look like on the grass' })
+        charBtn.addEventListener('click', toggleCharWindow)
+        nameBtn.parentNode.appendChild(charBtn)
+    }
+
+    let charStage = null, charNoteEl = null, charSideBtns = null, charExtra = null, charTip = null
+    function showCharNote(text, good) {
+        if (!charNoteEl) return
+        charNoteEl.textContent = text; charNoteEl.style.color = good ? '#1a8a3a' : '#d01020'
+        clearTimeout(showCharNote.t); showCharNote.t = setTimeout(() => { if (charNoteEl) charNoteEl.textContent = '' }, 3000)
+    }
+    function toggleCharWindow() {
+        if (windows.character) { closeWindow('character'); return }
+        const W = window.innerWidth, H = window.innerHeight
+        const { win, body } = makeWindow('character', 'Character', 'charwin', () => ({ x: Math.max(10, Math.round(W / 2 - 300)), y: Math.max(10, Math.round(H / 2 - 330)), w: Math.min(600, W - 20), h: Math.min(660, H - 20) }),
+            { resize: [330, 360], onResize: () => layoutChar(), onClose: () => closeWindow('character') })
+        // tools (shared with the Message window: same colour and size)
+        const tools = h('div', 'tools chartools')
+        const tb = (label, title, fn) => { const b = h('button', 'tool', { type: 'button', title, text: label }); b.addEventListener('click', fn); tools.appendChild(b); return b }
+        const pen = tb('', 'pen', () => setCharMode('pen')); pen.appendChild(icon('pen'))
+        const eraser = tb('', 'eraser', () => setCharMode('eraser')); eraser.appendChild(icon('eraser'))
+        const fill = tb('', 'fill', () => setCharMode('fill')); fill.appendChild(icon('fill'))
+        const size = tb('\u25CF', 'pen size', () => charPop('size'))
+        const colour = tb('', 'colour', () => charPop('color')); const sw = h('span', 'sw'); colour.appendChild(sw)
+        const pickBtn = tb('', 'colour picker: take the colour of anything on the screen (the windows or the 3D world)', () => pickColour(syncTools)); pickBtn.appendChild(icon('picker'))
+        tb('clear', 'clear every part on this side (Ctrl+Z brings it back)', () => {
+            pushCharUndoAll()
+            for (const p of PARTS) { const c = charCanvas[charSide][p]; c.getContext('2d').clearRect(0, 0, c.width, c.height); if (charSide === 'front' && mirrorBack) mirrorPart(p) }
+            if (charSide === 'back' && mirrorBack) setMirror(false, 'Mirror is off: the back is your own now.')
+            refreshCharWindow()
+        }).classList.add('word')
+        const syncTools = () => {
+            pen.classList.toggle('on', charMode === 'pen'); eraser.classList.toggle('on', charMode === 'eraser'); fill.classList.toggle('on', charMode === 'fill')
+            fill.style.setProperty('--fill', tool.color); pickBtn.style.setProperty('--pick', tool.color); sw.style.background = tool.color
+            size.style.fontSize = Math.round(7 + charSize * 1.4) + 'px'   // the dot grows with the pen size
+        }
+        function setCharMode(m) { charMode = m; syncTools() }
+        let pop = null
+        function charPop(kind) {
+            const same = pop && pop.dataset.kind === kind
+            if (pop) { pop.remove(); pop = null }
+            if (same) return
+            pop = h('div', 'pop'); pop.dataset.kind = kind
+            if (kind === 'color') buildColorPicker(pop, syncTools)
+            else {
+                const range = h('input', '', { type: 'range', min: '1', max: '12', value: String(Math.min(12, charSize)) })
+                const num = h('span', 'sizenum', { text: String(charSize) })
+                range.addEventListener('input', () => { charSize = +range.value; num.textContent = range.value; syncTools() })
+                pop.append(h('label', '', {}, [document.createTextNode('Pen size (little pixels)'), num]), range)
+            }
+            win.appendChild(pop)
+        }
+        win.addEventListener('pointerdown', (e) => { const path = e.composedPath(); if (pop && !path.includes(pop) && !path.includes(colour) && !path.includes(size)) { pop.remove(); pop = null } })
+        // front / back + the note on the back
+        const front = h('button', 'tab2', { type: 'button', text: 'Front' }), back = h('button', 'tab2', { type: 'button', text: 'Back' })
+        front.addEventListener('click', () => { charSide = 'front'; refreshCharWindow() })
+        back.addEventListener('click', () => { charSide = 'back'; refreshCharWindow() })
+        charSideBtns = { front, back }
+        charTip = h('span', 'chartip', { text: "this is the back, remove the face. or don't, do you." })
+        mirrorTog = h('button', 'mirrortog' + (mirrorBack ? ' on' : ''), { type: 'button', title: 'on: the back is a mirror of the front and follows it as you draw. off: draw the back yourself' }, [h('i'), document.createTextNode('mirror back')])
+        mirrorTog.addEventListener('click', () => {
+            if (mirrorBack) { setMirror(false, 'Mirror off: the back stays as it is.'); return }
+            pushCharUndoAll(); mirrorAll(); setMirror(true, 'Mirror on: the back copies the front.'); refreshCharWindow()
+        })
+        charExtra = h('span')
+        const head = h('div', 'charhead', {}, [front, back, charTip, mirrorTog])
+        charStage = h('div', 'charstage')
+        const save = h('button', 'btn', { type: 'button', text: 'Save' }), def = h('button', 'btn', { type: 'button', text: 'Default man' })
+        save.addEventListener('click', saveCharacter)
+        def.addEventListener('click', () => { pushCharUndoAll(); loadCharacter(DEFAULT_CHARACTER) })
+        charNoteEl = h('span', 'charnote')
+        const saveFile = h('button', 'btn', { type: 'button', text: 'Save file', title: 'download this character to keep or share' })
+        const loadFile = h('button', 'btn', { type: 'button', text: 'Load file', title: 'open a character file' })
+        saveFile.addEventListener('click', () => {
+            const blob = new Blob([JSON.stringify({ kind: 'glasshead-character', version: 1, ...packCharacter(), mirrorBack })], { type: 'application/json' })
+            const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = ((me && me.name) || 'character').replace(/[^A-Za-z0-9_-]+/g, '_') + '.character.json'
+            document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000)
+        })
+        loadFile.addEventListener('click', () => {
+            const input = document.createElement('input'); input.type = 'file'; input.accept = '.json,application/json'
+            input.addEventListener('change', async () => {
+                const f = input.files && input.files[0]
+                if (!f || f.size > 400000) return showCharNote('That file is too big to be a character.')
+                try {
+                    const data = JSON.parse(await f.text())
+                    if (!data || data.kind !== 'glasshead-character') throw new Error('not a character')
+                    for (const side of ['front', 'back']) for (const [p, url] of Object.entries(data[side] || {})) if (!PARTS.includes(p) || !SAFE_DRAWING.test(url)) throw new Error('bad part')
+                    pushCharUndoAll()
+                    await loadCharacter(data)
+                    showCharNote('Loaded! Press Save to use it.', true)
+                } catch (e) { showCharNote('That is not a character file.') }
+            })
+            input.click()
+        })
+        const foot = h('div', 'charfoot', {}, [charNoteEl, loadFile, saveFile, def, save])
+        const main = h('div', 'charmain', {}, [head, charStage, foot])
+        body.append(tools, main)
+        syncTools()
+        charReady.then(() => { buildStage(); layoutChar() })
+    }
+    let charMode = 'pen', charSize = 1
+    // every part's box, with the part's picture (the head also shows the hair over it)
+    let charBoxes = {}
+    function buildStage() {
+        if (!charStage) return
+        charStage.textContent = ''
+        charBoxes = {}
+        for (const p of PARTS) {
+            const label = p === 'hair' ? 'hair (optional, shows over the head)' : p === 'head' ? 'head' : { head: 'head', torso: 'body', armR: 'right arm', armL: 'left arm', legR: 'right leg', legL: 'left leg' }[p]
+            const box = h('div', 'charbox' + (p === 'hair' ? ' hairbox' : p === 'head' ? ' headbox' : ''), { title: label }, [h('span', 'charlabel', { text: label })])
+            const overlay = p === 'head' ? h('canvas', 'charover', { width: PART_SIZES.hair[0], height: PART_SIZES.hair[1] }) : null   // the hair, shown over the head
+            charBoxes[p] = { box, overlay }
+            wireCharBox(p, box)
+            charStage.appendChild(box)
+        }
+        refreshCharWindow()
+    }
+    function layoutChar() {
+        if (!charStage || !windows.character) return
+        const w = charStage.clientWidth, hh = charStage.clientHeight
+        charZoom = Math.max(1.5, Math.min(8, Math.floor(Math.min(w / CHAR_W, hh / CHAR_H) * 2) / 2))
+        refreshCharWindow()
+    }
+    // a small picture of the other side, put together, in the bottom right corner (click it to switch sides)
+    function drawPeek() {
+        if (!charStage) return
+        if (!charPeek || !charPeek.wrap.isConnected) {
+            const c = h('canvas', '', { width: CHAR_W, height: CHAR_H }), label = h('span')
+            const wrap = h('div', 'charpeek', { title: 'the other side: click to draw on it' }, [label, c])
+            wrap.addEventListener('click', () => { charSide = charSide === 'front' ? 'back' : 'front'; refreshCharWindow() })
+            charStage.appendChild(wrap)
+            charPeek = { wrap, c, label }
+        }
+        const other = charSide === 'front' ? 'back' : 'front', layout = CHAR_LAYOUT[other]
+        const g = charPeek.c.getContext('2d')
+        g.imageSmoothingEnabled = false
+        g.clearRect(0, 0, CHAR_W, CHAR_H)
+        for (const p of ['legR', 'legL', 'torso', 'armR', 'armL', 'head']) g.drawImage(charCanvas[other][p], layout[p][0], layout[p][1])
+        g.drawImage(charCanvas[other].hair, layout.head[0] - HAIR_OFFSET[0], layout.head[1] - HAIR_OFFSET[1])
+        const s = Math.max(0.5, charZoom / 4)
+        charPeek.c.style.width = Math.round(CHAR_W * s) + 'px'; charPeek.c.style.height = Math.round(CHAR_H * s) + 'px'
+        charPeek.label.textContent = other + (other === 'back' && mirrorBack ? ' (mirrored)' : '')
+    }
+    function refreshCharWindow() {
+        if (!charStage || !charSideBtns) return
+        drawPeek()
+        charSideBtns.front.classList.toggle('on', charSide === 'front'); charSideBtns.back.classList.toggle('on', charSide === 'back')
+        charTip.style.display = charExtra.style.display = charSide === 'back' ? '' : 'none'
+        const z = charZoom, layout = CHAR_LAYOUT[charSide]
+        const ox = Math.max(0, (charStage.clientWidth - CHAR_W * z) / 2)
+        for (const p of PARTS) {
+            const entry = charBoxes[p]
+            if (!entry) continue
+            const [w, hh] = PART_SIZES[p], [x, y] = layout[p]
+            const c = charCanvas[charSide][p]
+            entry.box.style.left = ox + x * z + 'px'; entry.box.style.top = y * z + 'px'
+            entry.box.style.width = w * z + 'px'; entry.box.style.height = hh * z + 'px'
+            entry.box.style.setProperty('--z', z + 'px')
+            if (c.parentNode !== entry.box) { entry.box.querySelectorAll('canvas.part').forEach((n) => n.remove()); c.className = 'part'; entry.box.insertBefore(c, entry.box.firstChild) }
+            if (entry.overlay) {
+                const o = entry.overlay, g = o.getContext('2d')
+                g.clearRect(0, 0, o.width, o.height); g.drawImage(charCanvas[charSide].hair, 0, 0)
+                o.style.left = -HAIR_OFFSET[0] * z + 'px'; o.style.top = -HAIR_OFFSET[1] * z + 'px'
+                o.style.width = PART_SIZES.hair[0] * z + 'px'; o.style.height = PART_SIZES.hair[1] * z + 'px'
+                if (o.parentNode !== entry.box) entry.box.appendChild(o)
+            }
+        }
+    }
+    function pushCharUndo(side, p) { charUndo.push({ side, p, data: charCanvas[side][p].getContext('2d').getImageData(0, 0, ...PART_SIZES[p]), edited: !!backEdited[p] }); if (charUndo.length > 400) charUndo.shift() }
+    function pushCharUndoAll() { for (const side of ['front', 'back']) for (const p of PARTS) pushCharUndo(side, p); charUndo.push({ group: PARTS.length * 2 }) }
+    function doCharUndo() {
+        let u = charUndo.pop()
+        if (!u) return
+        let n = 1
+        if (u.group) { n = u.group; u = charUndo.pop() }
+        for (let i = 0; i < n && u; i++) {
+            charCanvas[u.side][u.p].getContext('2d').putImageData(u.data, 0, 0)
+            backEdited[u.p] = u.edited
+            if (i < n - 1) u = charUndo.pop()
+        }
+        refreshCharWindow()
+    }
+    function wireCharBox(p, box) {
+        let down = false, last = null
+        const point = (e) => { const c = charCanvas[charSide][p], r = c.getBoundingClientRect(); return [Math.floor((e.clientX - r.left) * c.width / r.width), Math.floor((e.clientY - r.top) * c.height / r.height)] }
+        const changed = () => {
+            if (charSide === 'front' && mirrorBack) mirrorPart(p)          // the back follows the front (mirror on)
+            refreshCharWindow()
+        }
+        box.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0 && e.pointerType === 'mouse') return
+            e.preventDefault()
+            box.setPointerCapture(e.pointerId)
+            const c = charCanvas[charSide][p], g = c.getContext('2d'), q = point(e)
+            if (charSide === 'front' && mirrorBack) {
+                // the first touch on the front makes the whole back a mirror of it (so no old back is left over)
+                pushCharUndoAll(); mirrorAll()
+            } else pushCharUndo(charSide, p)
+            if (charSide === 'back' && mirrorBack) setMirror(false, 'Mirror is off: the back is your own now.')
+            if (charMode === 'fill') { floodFillOn(g, c.width, c.height, q[0], q[1], tool.color); changed(); return }
+            down = true; last = q
+            g.globalCompositeOperation = charMode === 'eraser' ? 'destination-out' : 'source-over'
+            g.fillStyle = tool.color
+            stamp(g, q[0], q[1], charSize); changed()
+        })
+        box.addEventListener('pointermove', (e) => {
+            if (!down) return
+            const c = charCanvas[charSide][p], g = c.getContext('2d'), q = point(e)
+            stampLine(g, last[0], last[1], q[0], q[1], charSize); last = q; changed()
+        })
+        const up = () => { if (!down) return; down = false; charCanvas[charSide][p].getContext('2d').globalCompositeOperation = 'source-over' }
+        box.addEventListener('pointerup', up); box.addEventListener('pointercancel', up)
+    }
+    window.addEventListener('pointerdown', (e) => { charFocused = !!(windows.character && e.composedPath().includes(windows.character)) }, true)
+    window.addEventListener('keydown', (e) => {
+        if (!charFocused || !windows.character || document.pointerLockElement) return
+        if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); e.stopPropagation(); doCharUndo() }
+    }, true)
+
     // keys: only while the message window is the one you last clicked (and not while walking around with the mouse captured)
     const onPointer = (e) => { focused = !!(windows.compose && e.composedPath().includes(windows.compose)) }
     window.addEventListener('pointerdown', onPointer, true)
@@ -932,7 +1327,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         const t = e.composedPath()[0]
         if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return
         if (e.key === 'Enter' && e.shiftKey) { typeChar('\n') }
-        else if (e.key === 'Enter') sendMessage()
+        else if (e.key === 'Enter') sendAndMaybeWalk()
         else if (e.key === 'Backspace') backspace()
         else if (e.key === 'Escape') { current = null; render() }
         else if (e.key.length === 1) typeChar(e.key)
@@ -956,12 +1351,13 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         layer.style.display = hidden ? 'none' : 'block'
         mini.style.display = hidden && me ? 'block' : 'none'      // walking: the see-through live chat instead
         if (hidden) mini.scrollTop = mini.scrollHeight
-        if (hidden) focused = false
+        if (hidden) { focused = false; walkChat = false }
     }
 
     // tell the room where you are on the grass ([x, y, z, turn], or null when you stop walking)
     function sendPos(p) { if (me) send({ t: 'pos', p }) }
 
     connect()          // the server says hello with your saved name (if any), or the name window comes up
-    return { destroy, setHidden, sendPos }
+    charReady.then(() => onCharacter(packCharacter()))
+    return { destroy, setHidden, sendPos, unlockCharacter, startTyping }
 }

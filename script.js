@@ -2626,6 +2626,9 @@ function loadGrassWorld() {
         const { createGrassWorld } = await import('./grassWorld.js')
         const world = await createGrassWorld({ renderer, gltfLoader, file: GRASS.file, skyFile: GRASS.sky, view: GRASS.camera })
         grassWorld = Object.assign(world, { active: false, shownAt: 0 })
+        // the door on the grass leads back home (it plays its own opening + fade to white first)
+        grassWorld.onLeaveStart = () => { try { sfx.doorOpen.currentTime = 0; sfx.doorOpen.play().catch(() => {}) } catch (e) {} }
+        grassWorld.onLeave = () => { location.href = location.pathname }
         return grassWorld
     })()
     grassPromise.catch((e) => { console.error('[grass] could not load', e); grassPromise = null })
@@ -2792,6 +2795,7 @@ function chatServerUrl() {
     return CHAT_SERVER_URL
 }
 let chatStarted = false
+let chatWindows = null
 function startChat() {
     if (chatStarted) return
     chatStarted = true
@@ -2803,10 +2807,15 @@ function startChat() {
             onPeerRename: (from, to) => grassWorld && grassWorld.renamePeer(from, to),
             onPeersReset: () => grassWorld && grassWorld.clearPeers(),
             onSay: (name, colour, drawing) => grassWorld && grassWorld.say(name, colour, drawing),     // speech bubble over them
+            onPeerSkin: (name, skin) => grassWorld && grassWorld.setPeerSkin(name, skin),             // what they drew themselves as
+            onCharacter: (skin) => grassWorld && grassWorld.setMySkin(skin),                          // what you drew yourself as
+            onBackToWalk: () => grassWorld && grassWorld.resumeWalk && grassWorld.resumeWalk(),      // sent with Enter / SEND after Enter: walk on
         })
+        chatWindows = chat
         if (grassWorld) {
             grassWorld.onUi = (hidden) => chat.setHidden(hidden)                         // walking (glasshead cheat) hides the windows
             grassWorld.onLocalPos = (p) => chat.sendPos(p)                               // ...and shows you to everybody in the chat
+            grassWorld.onChatKey = () => chat.startTyping()                              // Enter while walking: type a message
         }
     }).catch((e) => console.error('[chat] could not start', e))
 }
@@ -3833,7 +3842,12 @@ window.addEventListener('keydown', (event) => {
     freeCam.typed = (freeCam.typed + event.key.toLowerCase()).slice(-FREE_CAM.code.length)
     if (freeCam.typed === FREE_CAM.code) {
         freeCam.typed = ''
-        if (grassWorld && grassWorld.active) { grassWorld.startWalk(); return }   // on the grass: walk around there instead
+        if (grassWorld && grassWorld.active) {   // on the grass: walk around there instead (and from now on the Character window is unlocked)
+            grassWorld.startWalk()
+            try { localStorage.setItem('gh-chat-character-on', '1') } catch (e) {}
+            if (chatWindows) chatWindows.unlockCharacter()
+            return
+        }
         enterFreeCam()
     }
 })

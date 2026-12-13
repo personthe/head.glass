@@ -266,7 +266,7 @@ width: 700px;
   text-align: center;
   background-color: #ffa9a9ab;
   color: rgb(0, 0, 0);
-  width: clamp(330px, 30vw, 480px);
+  width: clamp(330px, calc(30 * var(--vw, 1vw)), 480px);
   height: 650px;
 
   box-shadow: #34ce1f;
@@ -275,7 +275,7 @@ width: 700px;
   transition: all .1s;
 
     overflow-y: auto;
-    max-height: calc(100vh - 170px); /* fills the window so more rows fit */
+    max-height: calc(100 * var(--vh, 1vh) - 170px); /* fills the window so more rows fit */
     min-height: 300px;
     border: 3px solid rgb(255, 138, 216);
   
@@ -1307,7 +1307,7 @@ width: 500px;
   .manbox {
     right: auto !important;
     margin-left: 0 !important;
-    left: calc(min(max(56vw, 34px + clamp(330px, 30vw, 480px) + 26px + 365px), 100vw - 320px) - 350px) !important;
+    left: calc(min(max(calc(56 * var(--vw, 1vw)), 34px + clamp(330px, calc(30 * var(--vw, 1vw)), 480px) + 26px + 365px), calc(100 * var(--vw, 1vw)) - 320px) - 350px) !important;
     /* pinned to the bottom and shrunk to fit the window height so he is always fully visible (--ms / --manBottom set in closet.js) */
     position: fixed !important; top: auto !important;
     width: 700px !important; height: 700px !important;
@@ -1350,7 +1350,7 @@ width: 500px;
 /* ---- shop dev window (press "," on the shop page) ---- */
 .lil-gui.shop-dev {
   position: fixed !important; top: 10px !important; right: 10px !important; left: auto !important;
-  z-index: 100000 !important; max-height: calc(100vh - 20px); overflow-y: auto;
+  z-index: 100000 !important; max-height: calc(100 * var(--vh, 1vh) - 20px); overflow-y: auto;
   font-family: Arial, Helvetica, sans-serif !important; text-align: left;
   box-shadow: 0 6px 24px rgba(0,0,0,.55); border: 2px solid #ff4fa3;
 }

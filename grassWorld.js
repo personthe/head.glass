@@ -6,6 +6,9 @@
 //    startWalk()    walk around on the grass (the "glasshead" cheat). Esc goes back to the fixed view
 //    stopWalk()
 //    setPeer(name, colour, [x, y, z, turn] | null)   show / move / remove another person walking here (from the chat server)
+//    setPeerSkin(name, character) / setMySkin(character)   what they / you look like (drawn in the Character window)
+//    while walking: middle-click = third person on / off, hold the middle button = look around yourself
+//    onLeave        set this to a function: called when somebody went through the door (all white by then)
 //    say(name, colour, drawing)   a speech bubble with that drawing over that person for a few seconds
 //    onLocalPos     set this to a function: it gets your own [x, y, z, turn] a few times a second while you walk, and null when you stop
 //
@@ -21,6 +24,7 @@ import { EffectComposer } from 'https://unpkg.com/three@0.127.0/examples/jsm/pos
 import { Pass } from 'https://unpkg.com/three@0.127.0/examples/jsm/postprocessing/Pass.js'
 import { ShaderPass } from 'https://unpkg.com/three@0.127.0/examples/jsm/postprocessing/ShaderPass.js'
 import { UnrealBloomPass } from 'https://unpkg.com/three@0.127.0/examples/jsm/postprocessing/UnrealBloomPass.js'
+import { buildCharacter } from './character3d.js'
 
 export const DREAM = {
     skySpin: 0.006,          // radians per second the sky turns (0.006 = one turn in about 17 minutes)
@@ -85,13 +89,14 @@ function swayGrass(material, uniforms) {
 function rippleWater(material, uniforms) {
     material.transparent = true
     material.depthWrite = false
+    material.defines = { RIPPLES: uniforms.uRipples.value.length }
     material.onBeforeCompile = (shader) => {
-        Object.assign(shader.uniforms, { uTime: uniforms.uTime, uSky: uniforms.uSky, uSkyTurn: uniforms.uSkyTurn, uWaterSpeed: uniforms.uWaterSpeed })
+        Object.assign(shader.uniforms, { uTime: uniforms.uTime, uSky: uniforms.uSky, uSkyTurn: uniforms.uSkyTurn, uWaterSpeed: uniforms.uWaterSpeed, uRipples: uniforms.uRipples })
         shader.vertexShader = shader.vertexShader
             .replace('#include <common>', '#include <common>\nvarying vec3 vWorldW;')
             .replace('#include <project_vertex>', '#include <project_vertex>\nvWorldW = (modelMatrix * vec4(transformed, 1.0)).xyz;')
         shader.fragmentShader = shader.fragmentShader
-            .replace('#include <common>', '#include <common>\nvarying vec3 vWorldW;\nuniform float uTime;\nuniform sampler2D uSky;\nuniform float uSkyTurn;\nuniform float uWaterSpeed;')
+            .replace('#include <common>', '#include <common>\nvarying vec3 vWorldW;\nuniform float uTime;\nuniform sampler2D uSky;\nuniform float uSkyTurn;\nuniform float uWaterSpeed;\nuniform vec4 uRipples[RIPPLES];')
             .replace('#include <map_fragment>', `
                 vec2 p = vWorldW.xz;
                 float t = uTime * uWaterSpeed;
@@ -102,6 +107,20 @@ function rippleWater(material, uniforms) {
                 g += vec2(0.7, -0.7)  * cos(dot(p, vec2(0.7, -0.7)) * 11.1 + t * 1.9) * 0.25;
                 g += vec2(-0.95, 0.3) * cos(dot(p, vec2(-0.95, 0.3)) * 15.7 - t * 2.3) * 0.18;
                 g += vec2(0.2, 0.98)  * cos(dot(p, vec2(0.2, 0.98)) * 23.0 + t * 2.9) * 0.1;
+                // rings spreading from where people walk in the water (x, z, start time, strength)
+                float foam = 0.0;
+                for (int i = 0; i < RIPPLES; i++) {
+                    vec4 rp = uRipples[i];
+                    float age = uTime - rp.z;
+                    if (rp.w <= 0.0 || age < 0.0 || age > 3.0) continue;
+                    vec2 dv = p - rp.xy;
+                    float d = length(dv) + 1e-4;
+                    float front = age * 0.9;                                 // how far the ring has travelled
+                    float env = exp(-abs(d - front) * 9.0) * exp(-age * 1.4) * rp.w;
+                    float wave = sin((d - front) * 40.0);
+                    g += (dv / d) * wave * env * 6.0;
+                    foam += max(wave, 0.0) * env;
+                }
                 vec3 n = normalize(vec3(-g.x * 0.07, 1.0, -g.y * 0.07));
                 vec3 view = normalize(vWorldW - cameraPosition);
                 vec3 r = reflect(view, n);
@@ -115,7 +134,8 @@ function rippleWater(material, uniforms) {
                 col *= 1.0 + 0.35 * (g.x * 0.6 + g.y * 0.4);              // light and shade on the little waves
                 float sparkle = pow(max(dot(r, normalize(vec3(0.3, 0.8, -0.5))), 0.0), 120.0);
                 col += vec3(1.0, 0.95, 0.85) * sparkle * 1.2;
-                diffuseColor.a = 0.7 + 0.25 * fres;
+                col = mix(col, vec3(0.92, 0.97, 1.0), clamp(foam * 0.8, 0.0, 0.7));   // white crests on the rings
+                diffuseColor.a = 0.7 + 0.25 * fres + 0.2 * clamp(foam, 0.0, 1.0);
             `)
     }
 }
@@ -207,7 +227,7 @@ SmearPass.prototype = Object.assign(Object.create(Pass.prototype), {
 
 // ---------- a map of where you can stand ----------
 // height of the grass at every little square, and which squares are blocked (walls, buildings, the edge of the world)
-function buildWalkMap(ground, solids) {
+function buildWalkMap(ground, solids, waterBox) {
     const cell = WALK.cell
     const box = new THREE.Box3().setFromObject(ground)
     const nx = Math.ceil((box.max.x - box.min.x) / cell) + 1, nz = Math.ceil((box.max.z - box.min.z) / cell) + 1
@@ -268,6 +288,9 @@ function buildWalkMap(ground, solids) {
         const k = iz * nx + ix, hk = height[k]
         if (Number.isNaN(hk)) continue
         const sx = (height[k + 1] - height[k - 1]) / (2 * cell), sz = (height[k + nx] - height[k - nx]) / (2 * cell)
+        const px = box.min.x + ix * cell, pz = box.min.z + iz * cell
+        const inPond = waterBox && px > waterBox.min.x - 0.6 && px < waterBox.max.x + 0.6 && pz > waterBox.min.z - 0.6 && pz < waterBox.max.z + 0.6
+        if (inPond) continue                                            // the pond and its banks are fine to walk into
         if (hk > WALK.maxHeight || Math.hypot(sx, sz) > WALK.maxSlope) blocked[k] = 1
     }
 
@@ -310,6 +333,7 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
 
     const uniforms = {
         uTime: { value: 0 }, uSway: { value: DREAM.grassSway }, uSky: { value: sky }, uSkyTurn: { value: 0 }, uWaterSpeed: { value: DREAM.waterSpeed },
+        uRipples: { value: Array.from({ length: 16 }, () => new THREE.Vector4(0, 0, -99, 0)) },
     }
 
     // the sky as a big ball that can turn (the plain background can't be turned in this three.js version)
@@ -322,7 +346,7 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
     scene.add(skyBall)
 
     // baked models: show their pictures as they are (no lights)
-    let ground = null
+    let ground = null, water = null
     const solids = []
     gltf.scene.traverse((o) => {
         if (o.name === 'skybox') { o.visible = false; return }
@@ -333,12 +357,13 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
         })
         o.material = Array.isArray(o.material) ? o.material.map(flat) : flat(o.material)
         if (o.name === 'grassmesh') { ground = o; swayGrass(o.material, uniforms) }
-        else if (o.name === 'water') rippleWater(o.material, uniforms)
+        else if (o.name === 'water') { water = o; rippleWater(o.material, uniforms) }
         else if (/^(wall|buildings|Door)/.test(o.name)) solids.push(o)
     })
     scene.add(gltf.scene)
     scene.updateMatrixWorld(true)
-    const walkMap = ground ? buildWalkMap(ground, solids) : null
+    const waterBox = water ? new THREE.Box3().setFromObject(water) : null      // the pond (you can wade into it)
+    const walkMap = ground ? buildWalkMap(ground, solids, waterBox) : null
 
     // camera
     const camera = new THREE.PerspectiveCamera(view.fov, window.innerWidth / window.innerHeight, 0.05, 400)
@@ -356,7 +381,7 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
     const dream = new ShaderPass(DreamShader)
     composer.addPass(dream)
 
-    const api = { onUi: null, onLocalPos: null }        // onUi(hidden): hide / show the chat windows
+    const api = { onUi: null, onLocalPos: null, onLeave: null, onLeaveStart: null }   // onLeave: the door was used (go home)        // onUi(hidden): hide / show the chat windows
     let time = 0
 
     // ---------- other people walking here ----------
@@ -371,7 +396,10 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
     function nameLabel(name, colour) {
         const c = document.createElement('canvas'); c.width = 512; c.height = 96
         const g = c.getContext('2d')
-        g.font = 'bold 56px Arial, Helvetica, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'
+        let px = 56
+        g.font = `bold ${px}px Arial, Helvetica, sans-serif`
+        while (px > 22 && g.measureText(name).width > 480) { px -= 2; g.font = `bold ${px}px Arial, Helvetica, sans-serif` }   // long names get a smaller letter
+        g.textAlign = 'center'; g.textBaseline = 'middle'
         g.lineWidth = 12; g.strokeStyle = 'rgba(0,0,0,0.85)'; g.strokeText(name, 256, 50)
         g.fillStyle = colour; g.fillText(name, 256, 50)
         const tex = new THREE.CanvasTexture(c); tex.encoding = THREE.sRGBEncoding
@@ -381,20 +409,36 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
     }
     function makePeer(name, colour) {
         const group = new THREE.Group()
-        const body = new THREE.Mesh(bodyGeo, new THREE.MeshLambertMaterial({ color: colour }))
-        body.position.y = 0.55
-        const head = new THREE.Mesh(headGeo, new THREE.MeshLambertMaterial({ color: 0x8e5fd0, emissive: 0x140828, transparent: true, opacity: 0.88 }))
-        head.position.y = 1.36
-        for (const side of [-1, 1]) { const eye = new THREE.Mesh(eyeGeo, eyeMat); eye.position.set(side * 0.08, 1.4, -0.2); group.add(eye) }
         const label = nameLabel(name, colour)
-        group.add(body, head, label)
+        group.add(label)
         scene.add(group)
-        return { group, label, colour, target: new THREE.Vector3(), yaw: 0, targetYaw: 0, fresh: true }
+        const peer = { group, label, colour, target: new THREE.Vector3(), yaw: 0, targetYaw: 0, fresh: true, model: null, height: 1.7 }
+        dressPeer(peer, null)                     // the default man until their own drawing arrives
+        return peer
+    }
+    // put a (new) drawn character on somebody
+    let dressCount = 0
+    function dressPeer(peer, skin) {
+        const ticket = ++dressCount
+        peer.ticket = ticket
+        buildCharacter(skin).then((model) => {
+            if (peer.ticket !== ticket || !peer.group.parent) return
+            if (peer.model) peer.group.remove(peer.model.group)
+            peer.model = model; peer.height = model.height
+            peer.group.add(model.group)
+            peer.label.position.y = model.height + 0.22
+        }).catch((e) => console.warn('[grass] character', e))
+    }
+    const peerSkins = new Map()
+    function setPeerSkin(name, skin) {
+        peerSkins.set(name, skin)
+        const peer = peers.get(name)
+        if (peer) dressPeer(peer, skin)
     }
     function setPeer(name, colour, p) {
         let peer = peers.get(name)
         if (!p) { if (peer) { dropBubble(peer); scene.remove(peer.group); peers.delete(name) } return }
-        if (!peer) { peer = makePeer(name, colour || '#f08a00'); peers.set(name, peer) }
+        if (!peer) { peer = makePeer(name, colour || '#f08a00'); peers.set(name, peer); if (peerSkins.has(name)) dressPeer(peer, peerSkins.get(name)) }
         peer.target.set(p[0], p[1], p[2]); peer.targetYaw = p[3]
         if (peer.fresh) { peer.group.position.copy(peer.target); peer.yaw = p[3]; peer.fresh = false }
     }
@@ -404,6 +448,7 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
         peers.delete(from)
         peer.group.remove(peer.label); peer.label = nameLabel(to, peer.colour); peer.group.add(peer.label)
         peers.set(to, peer)
+        if (peerSkins.has(from)) { peerSkins.set(to, peerSkins.get(from)); peerSkins.delete(from) }
     }
     function clearPeers() { for (const name of [...peers.keys()]) setPeer(name, null, null) }
     function movePeers(dt) {
@@ -416,11 +461,12 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
             peer.yaw += d * f
             peer.group.rotation.y = peer.yaw
             const speed = before.distanceTo(peer.group.position) / Math.max(dt, 1e-3)
-            peer.group.children[0].position.y = 0.55 + Math.abs(Math.sin(time * 9)) * Math.min(0.06, speed * 0.02)   // a little bounce while walking
+            const floor = walkMap ? walkMap.heightAt(peer.group.position.x, peer.group.position.z) : peer.group.position.y
+            if (peer.model) peer.model.update(dt, { speed, airborne: peer.group.position.y > floor + 0.08 })
         }
     }
     // ---------- speech bubbles over people (their drawing, with a tail that always points at them) ----------
-    const BUBBLE = { seconds: 7, maxWidth: 220, gap: 26 }
+    const BUBBLE = { seconds: 4, maxWidth: 220, gap: 26 }
     const bubbleLayer = document.createElement('div')
     bubbleLayer.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;pointer-events:none;z-index:2147481000;overflow:hidden'
     const tails = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
@@ -467,7 +513,7 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
                 if (now > b.until + 400) dropBubble(peer)
                 continue
             }
-            headPoint.copy(peer.group.position).y += 2.15             // just above the name
+            headPoint.copy(peer.group.position).y += peer.height + 0.45   // just above the name
             const dist = headPoint.distanceTo(camera.position)
             headPoint.project(camera)
             const visible = headPoint.z < 1 && dist < 60
@@ -493,6 +539,67 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
         }
     }
 
+    // ---------- splashing in the water ----------
+    // walking in the pond starts rings in the water shader and throws up a few drops (for you and for everybody else too)
+    const waterTop = waterBox ? waterBox.max.y : -Infinity
+    let rippleSlot = 0
+    function ripple(x, z, strength) {
+        const r = uniforms.uRipples.value[rippleSlot]
+        rippleSlot = (rippleSlot + 1) % uniforms.uRipples.value.length
+        r.set(x, z, time, strength)
+    }
+    const DROPS = 240
+    const dropPos = new Float32Array(DROPS * 3).fill(-999), dropVel = new Float32Array(DROPS * 3), dropLife = new Float32Array(DROPS)
+    const dropGeo = new THREE.BufferGeometry(); dropGeo.setAttribute('position', new THREE.BufferAttribute(dropPos, 3))
+    const dropDot = (() => { const c = document.createElement('canvas'); c.width = c.height = 32; const g = c.getContext('2d'); const r = g.createRadialGradient(16, 16, 0, 16, 16, 16); r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.6, 'rgba(235,248,255,0.9)'); r.addColorStop(1, 'rgba(235,248,255,0)'); g.fillStyle = r; g.fillRect(0, 0, 32, 32); return new THREE.CanvasTexture(c) })()
+    const drops = new THREE.Points(dropGeo, new THREE.PointsMaterial({ color: 0xeef8ff, map: dropDot, size: 0.05, transparent: true, opacity: 0.95, depthWrite: false }))   // round drops
+    drops.frustumCulled = false
+    scene.add(drops)
+    let dropNext = 0
+    function splash(x, z, amount, speed) {
+        for (let i = 0; i < amount; i++) {
+            const k = dropNext; dropNext = (dropNext + 1) % DROPS
+            const a = Math.random() * Math.PI * 2, out = (0.3 + Math.random() * 0.9) * speed
+            dropPos[k * 3] = x + Math.cos(a) * 0.12; dropPos[k * 3 + 1] = waterTop + 0.02; dropPos[k * 3 + 2] = z + Math.sin(a) * 0.12
+            dropVel[k * 3] = Math.cos(a) * out; dropVel[k * 3 + 1] = 1.2 + Math.random() * 1.6 * speed; dropVel[k * 3 + 2] = Math.sin(a) * out
+            dropLife[k] = 1
+        }
+    }
+    function moveDrops(dt) {
+        for (let k = 0; k < DROPS; k++) {
+            if (dropLife[k] <= 0) continue
+            dropVel[k * 3 + 1] -= 9.8 * dt
+            dropPos[k * 3] += dropVel[k * 3] * dt; dropPos[k * 3 + 1] += dropVel[k * 3 + 1] * dt; dropPos[k * 3 + 2] += dropVel[k * 3 + 2] * dt
+            if (dropPos[k * 3 + 1] < waterTop) { dropLife[k] = 0; dropPos[k * 3 + 1] = -999 }
+        }
+        dropGeo.attributes.position.needsUpdate = true
+    }
+    // somebody (you or another walker) at feet position p, moving at `speed`: ripples and drops while they are in the water
+    const wading = new Map()
+    function wade(id, p, speed, dt) {
+        const inWater = waterBox && p.y < waterTop - 0.02 && p.x > waterBox.min.x && p.x < waterBox.max.x && p.z > waterBox.min.z && p.z < waterBox.max.z
+        const w = wading.get(id) || { inside: false, next: 0 }
+        if (inWater && !w.inside) { ripple(p.x, p.z, 1.6); splash(p.x, p.z, 26, 1.2) }       // stepping in: a big splash
+        if (inWater && speed > 0.25) {
+            w.next -= dt
+            if (w.next <= 0) { w.next = speed > 3.5 ? 0.18 : 0.3; ripple(p.x, p.z, 0.8 + Math.min(speed, 5) * 0.12); splash(p.x, p.z, Math.round(4 + speed * 2), 0.5 + speed * 0.15) }
+        }
+        w.inside = inWater
+        wading.set(id, w)
+    }
+    const lastPeerPos = new Map()
+    function splashPeople(dt) {
+        if (!waterBox) return
+        if (walk.on) wade('me', walk.pos, Math.hypot(walk.vx, walk.vz), dt)
+        for (const [name, peer] of peers) {
+            const p = peer.group.position, before = lastPeerPos.get(name)
+            const speed = before ? before.distanceTo(p) / Math.max(dt, 1e-3) : 0
+            wade(name, p, speed, dt)
+            lastPeerPos.set(name, p.clone())
+        }
+        moveDrops(dt)
+    }
+
     // your own position for the others (a few times a second, only while you walk)
     let lastSent = 0, lastSentPos = null
     function shareMyPosition(force) {
@@ -504,9 +611,23 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
         if (force || (now - lastSent > 90 && moved) || now - lastSent > 2000) { lastSent = now; lastSentPos = p; api.onLocalPos(p) }
     }
 
+    // ---------- your own character (seen in third person) ----------
+    let myModel = null, mySkinTicket = 0
+    function setMySkin(skin) {
+        const ticket = ++mySkinTicket
+        buildCharacter(skin).then((model) => {
+            if (ticket !== mySkinTicket) return
+            if (myModel) scene.remove(myModel.group)
+            myModel = model
+            myModel.group.visible = false
+            scene.add(myModel.group)
+        }).catch((e) => console.warn('[grass] my character', e))
+    }
+    setMySkin(null)
+
     // ---------- walking (the glasshead cheat) ----------
     const ui = (hidden) => { if (api.onUi) api.onUi(hidden) }
-    const walk = { on: false, yaw: 0, pitch: 0, pos: new THREE.Vector3(), vy: 0, vx: 0, vz: 0, onGround: true, keys: new Set(), back: 0, eye: WALK.eye }
+    const walk = { third: false, orbiting: false, orbitYaw: 0, orbitPitch: 0, view: 0, on: false, yaw: 0, pitch: 0, pos: new THREE.Vector3(), vy: 0, vx: 0, vz: 0, onGround: true, keys: new Set(), back: 0, eye: WALK.eye }
     const canvas = renderer.domElement
     const typing = (e) => { const t = e.composedPath ? e.composedPath()[0] : e.target; return t && (t.isContentEditable || /^(input|textarea|select)$/i.test(t.tagName || '')) }
 
@@ -533,6 +654,8 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
     function stopWalk() {
         if (!walk.on) return
         walk.on = false
+        walk.orbiting = false
+        if (myModel) myModel.group.visible = false
         walk.paused = false
         ui(false)
         walk.keys.clear()
@@ -556,6 +679,11 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
     }
     const onMove = (e) => {
         if (!walk.on || walk.paused) return
+        if (walk.orbiting) {                     // holding the middle button: the camera circles round you
+            walk.orbitYaw -= e.movementX * WALK.look
+            walk.orbitPitch = THREE.MathUtils.clamp(walk.orbitPitch + e.movementY * WALK.look, -0.6, 1.1)
+            return
+        }
         if (document.pointerLockElement === canvas || walk.dragging) {
             walk.yaw -= e.movementX * WALK.look
             walk.pitch = THREE.MathUtils.clamp(walk.pitch - e.movementY * WALK.look, -1.5, 1.5)
@@ -566,6 +694,12 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
         if (!walk.on || typing(e)) return
         if (e.key === 'Escape') { stopWalk(); return }
         if (walk.paused || performance.now() < walk.ignoreUntil) return
+        if (e.key === 'Enter' && api.onChatKey) {          // Enter: stop, show the windows and start typing (Enter again sends and walks on)
+            e.preventDefault()
+            pauseWalk()
+            api.onChatKey()
+            return
+        }
         if (WALK_KEYS.includes(e.code)) { walk.keys.add(e.code); e.preventDefault() }
     }
     const onKeyUp = (e) => walk.keys.delete(e.code)
@@ -575,8 +709,16 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
         if (!locked) walk.pausing = false
         walk.hadLock = locked
     }
+    let middleTimer = null, middleAt = 0
     const onDown = (e) => {
         if (!walk.on) return
+        if (e.button === 1 && !walk.paused) {        // middle button: a click switches third person, holding it looks around you
+            e.preventDefault()
+            middleAt = performance.now()
+            clearTimeout(middleTimer)
+            middleTimer = setTimeout(() => { walk.orbiting = true }, 200)
+            return
+        }
         if (e.button === 2) {
             if (!walk.paused) pauseWalk()
             else if (e.target === canvas) resumeWalk()
@@ -585,7 +727,15 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
         if (!walk.paused && e.target === canvas && document.pointerLockElement !== canvas) walk.dragging = true
     }
     canvas.addEventListener('contextmenu', (e) => { if (walk.on) e.preventDefault() })
-    const onUp = () => { walk.dragging = false }
+    const onUp = (e) => {
+        walk.dragging = false
+        if (e && e.button === 1 && walk.on) {
+            clearTimeout(middleTimer)
+            if (!walk.orbiting && performance.now() - middleAt < 400) walk.third = !walk.third
+            walk.orbiting = false
+        }
+    }
+    window.addEventListener('auxclick', (e) => { if (walk.on && e.button === 1) e.preventDefault() })
     window.addEventListener('mousemove', onMove)
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
@@ -625,10 +775,153 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
         const floor = walkMap.heightAt(p.x, p.z)
         if (!Number.isNaN(floor) && p.y <= floor) { p.y = floor; walk.vy = 0; walk.onGround = true } else walk.onGround = false
 
-        walk.eye += (WALK.eye - walk.eye) * Math.min(1, 2.5 * dt)
+        // your eyes are as high as your drawn character's eyes (longer legs / body = taller)
+        walk.eye += ((myModel ? myModel.eye : WALK.eye) - walk.eye) * Math.min(1, 2.5 * dt)
+        placeWalkCamera(dt)
+    }
+
+    // first person, or third person (behind you, or circling round you while the middle button is held)
+    const fpQuat = new THREE.Quaternion(), tpQuat = new THREE.Quaternion(), tpPos = new THREE.Vector3(), aimAt = new THREE.Vector3(), aimHelper = new THREE.PerspectiveCamera()
+    // how far you can go from `from` along `dir` before hitting a wall, building or door (both sides of their faces count)
+    const camRay = new THREE.Raycaster(), tpDir = new THREE.Vector3(), DOUBLE = THREE.DoubleSide
+    function wallDistance(from, dir, max) {
+        camRay.set(from, dir); camRay.near = 0; camRay.far = max
+        const sides = []
+        for (const s of solids) s.traverse((m) => { if (m.isMesh) for (const mat of [].concat(m.material)) { sides.push([mat, mat.side]); mat.side = DOUBLE } })
+        const hit = camRay.intersectObjects(solids, true)[0]
+        for (const [mat, side] of sides) mat.side = side
+        return hit ? hit.distance : max
+    }
+    function placeWalkCamera(dt) {
+        const p = walk.pos
+        const third = walk.third || walk.orbiting
+        walk.view += ((third ? 1 : 0) - walk.view) * Math.min(1, dt * 7)
+        if (!walk.orbiting) { const k = Math.min(1, dt * 3); walk.orbitYaw -= walk.orbitYaw * k; walk.orbitPitch -= walk.orbitPitch * k }
         camera.position.set(p.x, p.y + walk.eye, p.z)
         camera.rotation.set(walk.pitch, walk.yaw, 0, 'YXZ')
+        if (walk.view > 0.002) {
+            fpQuat.copy(camera.quaternion)
+            const height = myModel ? myModel.height : 1.7
+            aimAt.set(p.x, p.y + height * 0.8, p.z)
+            const yaw = walk.yaw + walk.orbitYaw
+            const pitch = THREE.MathUtils.clamp(-walk.pitch * 0.5 + 0.22 + walk.orbitPitch, -0.4, 1.3)
+            // the camera comes in closer when a wall / building / door is between you and it (so it never ends up inside one)
+            const want = 1.4 + height * 0.9
+            tpDir.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch))
+            const free = Math.max(0.35, wallDistance(aimAt, tpDir, want + 0.3) - 0.3)
+            walk.camDist = Math.min(free, walk.camDist == null ? want : walk.camDist + (want - walk.camDist) * Math.min(1, dt * 4))   // in at once, back out gently
+            tpPos.copy(tpDir).multiplyScalar(walk.camDist).add(aimAt)
+            const ground = walkMap.heightAt(tpPos.x, tpPos.z)
+            if (!Number.isNaN(ground) && tpPos.y < ground + 0.25) tpPos.y = ground + 0.25      // never under the grass
+            aimHelper.position.copy(tpPos); aimHelper.lookAt(aimAt); tpQuat.copy(aimHelper.quaternion)
+            camera.position.lerp(tpPos, walk.view)
+            camera.quaternion.copy(fpQuat).slerp(tpQuat, walk.view)
+        }
+        if (myModel) {
+            myModel.group.visible = walk.view > 0.35
+            myModel.group.position.copy(p)
+            myModel.group.rotation.y = walk.yaw
+            myModel.update(dt, { speed: Math.hypot(walk.vx, walk.vz), airborne: !walk.onGround })
+        }
     }
+
+    // ---------- the door on the grass: click it to go back home (it opens, you go through into the dark, then white) ----------
+    const EXIT = { openDegrees: 100, swingTime: 1.1, moveTime: 2.4, through: 0.9, fovTo: 70, whiteStart: 1.85, whiteTime: 0.5 }
+    const exitDoor = gltf.scene.getObjectByName('Door001') || gltf.scene.getObjectByName('Door.001')
+    const exitWhite = document.createElement('div')
+    exitWhite.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;background:#fff;opacity:0;pointer-events:none;z-index:2147483000'
+    document.body.appendChild(exitWhite)
+    let leaving = null
+    const easeIO = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2)
+    const easeOut = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : 1 - Math.pow(1 - x, 3))
+    const easeSin = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : 0.5 - 0.5 * Math.cos(Math.PI * x))
+    const yAxis = new THREE.Vector3(0, 1, 0)
+    const doorRay = new THREE.Raycaster()
+    const doorMeshes = []
+    if (exitDoor) exitDoor.traverse((o) => { if (o.isMesh) doorMeshes.push(o) })
+    function doorUnder(clientX, clientY) {
+        if (!doorMeshes.length) return false
+        const r = canvas.getBoundingClientRect()
+        const locked = document.pointerLockElement === canvas
+        const ndc = locked ? new THREE.Vector2(0, 0) : new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1)
+        doorRay.setFromCamera(ndc, camera)
+        const hit = doorRay.intersectObjects(doorMeshes, false)[0]
+        return !!hit && hit.distance < 25
+    }
+    function leaveThroughDoor() {
+        if (leaving || !exitDoor) return
+        const doorMesh = doorMeshes[0]
+        doorMesh.geometry.computeBoundingBox()
+        const bb = doorMesh.geometry.boundingBox
+        let knobX = bb.max.x
+        for (const o of doorMeshes) if (o !== doorMesh) { o.geometry.computeBoundingBox(); knobX = (o.geometry.boundingBox.min.x + o.geometry.boundingBox.max.x) / 2 }
+        const hingeOnMin = Math.abs(knobX - bb.max.x) < Math.abs(knobX - bb.min.x)
+        const parent = exitDoor.parent
+        parent.updateMatrixWorld(true)
+        const pos0 = exitDoor.position.clone(), quat0 = exitDoor.quaternion.clone()
+        const edge = (x, y) => new THREE.Vector3(x * exitDoor.scale.x, y * exitDoor.scale.y, 0).applyQuaternion(quat0).add(pos0)
+        const midY = (bb.min.y + bb.max.y) / 2
+        const hinge = edge(hingeOnMin ? bb.min.x : bb.max.x, midY), free = edge(hingeOnMin ? bb.max.x : bb.min.x, midY)
+        const hingeW = parent.localToWorld(hinge.clone()), freeW = parent.localToWorld(free.clone())
+        const topW = parent.localToWorld(edge((bb.min.x + bb.max.x) / 2, bb.max.y)), botW = parent.localToWorld(edge((bb.min.x + bb.max.x) / 2, bb.min.y))
+        const centre = hingeW.clone().add(freeW).multiplyScalar(0.5); centre.y = (topW.y + botW.y) / 2
+        const width = hingeW.distanceTo(freeW), height = Math.abs(topW.y - botW.y)
+        // "out" = through the door, away from the middle of the grass
+        const along = freeW.clone().sub(hingeW).setY(0).normalize()
+        const out = new THREE.Vector3(-along.z, 0, along.x)
+        const middle = ground ? new THREE.Box3().setFromObject(ground).getCenter(new THREE.Vector3()) : new THREE.Vector3()
+        if (out.dot(centre.clone().sub(middle).setY(0)) < 0) out.negate()
+        // it swings toward you (into the grass), so you see it open
+        const outLocal = out.clone().applyQuaternion(parent.getWorldQuaternion(new THREE.Quaternion()).invert())
+        const sign = free.clone().sub(hinge).applyAxisAngle(yAxis, Math.PI / 2).dot(outLocal) > 0 ? -1 : 1
+        // darkness behind the doorway (a black panel in the frame + a black corridor), so the sky outside never shows
+        const look = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), out)
+        const dark = new THREE.Group()
+        const panel = new THREE.Mesh(new THREE.PlaneGeometry(width, height), new THREE.MeshBasicMaterial({ color: 0, side: THREE.DoubleSide, fog: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }))
+        panel.position.copy(centre).addScaledVector(out, 0.004); panel.quaternion.copy(look)
+        const corridor = new THREE.Mesh(new THREE.BoxGeometry(width + 0.3, height + 0.3, 4), new THREE.MeshBasicMaterial({ color: 0, side: THREE.BackSide, fog: false }))
+        corridor.position.copy(centre).addScaledVector(out, 2.04); corridor.quaternion.copy(look)
+        panel.visible = corridor.visible = false
+        dark.add(panel, corridor); scene.add(dark)
+        // the camera: from where it is, round to the door, straight through
+        if (walk.on) { walk.on = false; walk.paused = false; walk.keys.clear() }
+        walk.back = 0
+        if (document.pointerLockElement === canvas) document.exitPointerLock()
+        ui(true)                                                     // the windows go away for the trip
+        const start = camera.position.clone(), forward = camera.getWorldDirection(new THREE.Vector3())
+        const dist = Math.max(0.5, start.distanceTo(centre))
+        const path = new THREE.CubicBezierCurve3(start, start.clone().addScaledVector(forward, dist * 0.3), centre.clone().addScaledVector(out, -dist * 0.4), centre.clone().addScaledVector(out, EXIT.through))
+        const gaze = new THREE.QuadraticBezierCurve3(start.clone().addScaledVector(forward, dist), centre.clone(), centre.clone().addScaledVector(out, 4))
+        leaving = { t0: performance.now(), pos0, quat0, hinge, sign, path, gaze, panel, corridor, fov0: camera.fov, look: camera.quaternion.clone(), done: false }
+        if (api.onLeaveStart) api.onLeaveStart()
+    }
+    const leaveTurn = new THREE.Quaternion(), leaveHelper = new THREE.PerspectiveCamera()
+    function stepLeaving(dt) {
+        const L = leaving
+        const t = (performance.now() - L.t0) / 1000
+        const a = L.sign * THREE.MathUtils.degToRad(EXIT.openDegrees) * easeOut(t / EXIT.swingTime)
+        leaveTurn.setFromAxisAngle(yAxis, a)
+        exitDoor.quaternion.copy(leaveTurn).multiply(L.quat0)
+        exitDoor.position.copy(L.pos0).sub(L.hinge).applyQuaternion(leaveTurn).add(L.hinge)
+        L.panel.visible = L.corridor.visible = Math.abs(a) > 0.04
+        const u = easeIO(t / EXIT.moveTime)
+        camera.position.copy(L.path.getPoint(u))
+        leaveHelper.position.copy(camera.position)
+        leaveHelper.lookAt(L.gaze.getPoint(Math.min(1, u * 1.1)))
+        L.look.slerp(leaveHelper.quaternion, 1 - Math.exp(-14 * dt))
+        camera.quaternion.copy(L.look)
+        camera.fov = L.fov0 + (EXIT.fovTo - L.fov0) * u
+        camera.updateProjectionMatrix()
+        const w = easeSin((t - EXIT.whiteStart) / EXIT.whiteTime)
+        exitWhite.style.opacity = String(w)
+        if (w >= 1 && !L.done) { L.done = true; if (api.onLeave) api.onLeave() }
+    }
+    // click the door (or aim at it with the crosshair while walking and click)
+    canvas.addEventListener('click', (e) => { if (e.button === 0 && !leaving && doorUnder(e.clientX, e.clientY)) leaveThroughDoor() })
+    canvas.addEventListener('mousemove', (e) => {
+        if (leaving || document.pointerLockElement === canvas) return
+        canvas.style.cursor = doorUnder(e.clientX, e.clientY) ? 'url("./imges/mouse1.png"), pointer' : ''
+    })
 
     // ---------- every frame ----------
     const lookTmp = new THREE.Vector3(), quatTmp = new THREE.Quaternion(), objTmp = new THREE.PerspectiveCamera()   // (a camera, so lookAt points it the camera way)
@@ -645,8 +938,10 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
         if (s.x !== composer._w || s.y !== composer._h) { composer.setSize(s.x, s.y); composer._w = s.x; composer._h = s.y }
 
         movePeers(dt)
+        splashPeople(dt)
         shareMyPosition(false)
-        if (walk.on) stepWalk(Math.min(dt, 0.05))
+        if (leaving) stepLeaving(Math.min(dt, 0.05))
+        else if (walk.on) stepWalk(Math.min(dt, 0.05))
         else {
             // the still view floats a little, like a dream
             const d = DREAM.drift
@@ -676,7 +971,9 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
     }
 
     api.say = say
+    api.setPeerSkin = setPeerSkin; api.setMySkin = setMySkin
     api.setPeer = setPeer; api.renamePeer = renamePeer; api.clearPeers = clearPeers
+    api.resumeWalk = () => { if (walk.on && walk.paused) resumeWalk() }
     api.update = update; api.startWalk = startWalk; api.stopWalk = stopWalk; api.scene = scene; api.camera = camera; api.walkMap = walkMap; api._walk = walk
     Object.defineProperty(api, 'walking', { get: () => walk.on })
     return api
