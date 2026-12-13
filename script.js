@@ -2564,13 +2564,12 @@ const rattleAxis = new THREE.Vector3(0, 1, 0)
 const rattleQuat = new THREE.Quaternion()
 
 function toggleDoorTwo() {
-    if (!door2) return
-    sfx.doorLocked.currentTime = 0
-    sfx.doorLocked.play().catch(() => {})
+    if (!door2 || doorScene || (grassWorld && grassWorld.active)) return
+    startDoorScene()
 }
 
 function updateDoorTwo() {
-    if (!door2) return
+    if (!door2 || doorScene) return
     const sound = sfx.doorLocked
     let offset = 0
     if (!sound.paused && !sound.ended) {
@@ -2583,6 +2582,210 @@ function updateDoorTwo() {
         }
     }
     door2.quaternion.copy(rattleQuat.setFromAxisAngle(rattleAxis, offset * RATTLE_ANGLE)).multiply(door2Closed)
+}
+
+// =====================================================================
+// 9b. DOOR TWO CUTSCENE + THE GRASS WORLD
+//     Click the pink door: it swings open, the camera walks forward, turns and goes in to the dark room, the screen fades
+//     to white, and from the white we arrive in the grass scene (public/objects/touchgrass.glb). Nothing to press there yet.
+// =====================================================================
+const GRASS = {
+    file: './objects/touchgrass.glb',
+    sky: './images/sky.png',
+    // The .glb was saved WITHOUT a camera, so the view is set here: [x, y, z] in the grass file's own coordinates.
+    // (worked out from the screenshot you sent: this view matches it)
+    camera: { position: [45.591, 0.637, 35.303], lookAt: [42.019, 0.019, 31.859], fov: 61.25 },
+}
+const DOOR_SCENE = {
+    openDegrees: 105,         // how far the door swings
+    swingDelay: 0.2,          // seconds before it starts
+    swingTime: 1.7,           // seconds it takes
+    moveTime: 4.8,            // seconds the camera takes to walk through the doorway
+    approach: 0.9,            // the camera passes this far in front of the door (room units)
+    through: 1.8,             // ... and ends this far past it, in the dark
+    whiteStart: 3.7,          // seconds when the fade to white starts
+    whiteTime: 1.3,           // ... and how long it takes
+    whiteOutTime: 2.4,        // seconds the white takes to clear once we are on the grass
+}
+const easeSine = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : 0.5 - 0.5 * Math.cos(Math.PI * x))
+
+const whiteFade = document.createElement('div')
+whiteFade.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;background:#fff;opacity:0;pointer-events:none;z-index:2147483000'
+document.body.appendChild(whiteFade)
+
+let doorScene = null     // the room-side cutscene while it runs
+let grassWorld = null    // { scene, camera, active, shownAt } once the grass file has loaded
+let grassPromise = null
+
+// loads the grass file + sky once. The grass was baked (its light is painted into the picture), so every material
+// becomes a plain unlit one that just shows its picture.
+function loadGrassWorld() {
+    if (grassPromise) return grassPromise
+    grassPromise = (async () => {
+        const gltf = await gltfLoader.loadAsync(GRASS.file)
+        const sky = await new THREE.TextureLoader().loadAsync(GRASS.sky)
+        sky.mapping = THREE.EquirectangularReflectionMapping
+        sky.encoding = THREE.sRGBEncoding   // (this three.js version has no `colorSpace`: `encoding` is the same thing)
+        const grassScene = new THREE.Scene()
+        grassScene.background = sky
+        gltf.scene.traverse((o) => {
+            if (o.name === 'skybox') o.visible = false   // the sky is now the scene background
+            if (!o.isMesh) return
+            const flat = (m) => new THREE.MeshBasicMaterial({
+                name: m.name, map: m.map || null, color: m.color ? m.color.clone() : 0xffffff,
+                transparent: m.transparent, opacity: m.opacity, alphaTest: m.alphaTest || 0, side: m.side,
+            })
+            o.material = Array.isArray(o.material) ? o.material.map(flat) : flat(o.material)
+        })
+        grassScene.add(gltf.scene)
+        const c = GRASS.camera
+        const grassCamera = new THREE.PerspectiveCamera(c.fov, window.innerWidth / window.innerHeight, 0.05, 400)
+        grassCamera.position.set(...c.position)
+        grassCamera.lookAt(...c.lookAt)
+        grassWorld = { scene: grassScene, camera: grassCamera, active: false, shownAt: 0 }
+        return grassWorld
+    })()
+    grassPromise.catch((e) => { console.error('[grass] could not load', e); grassPromise = null })
+    return grassPromise
+}
+
+function startDoorScene() {
+    if (fpsMode && freeCamExit) freeCamExit()
+    state.leaving = true            // switches off hovering, picking up the head, etc. while this plays
+    hoverCamera.reset()
+    loadGrassWorld().catch(failDoorScene)   // start fetching it now, it is a big file (if it fails, the room comes back)
+
+    roomGroup.updateMatrixWorld(true)
+    const parent = door2.parent
+    const box = new THREE.Box3().setFromObject(door2)
+    const centre = box.getCenter(new THREE.Vector3())
+
+    // which way is "out" (away from the room): the door's thin direction, pointing away from the middle of the room
+    const parentQuat = parent.getWorldQuaternion(new THREE.Quaternion())
+    const doorQuatWorld = door2.getWorldQuaternion(new THREE.Quaternion())
+    const out = new THREE.Vector3(0, 0, 1).applyQuaternion(doorQuatWorld)
+    out.y = 0; out.normalize()
+    if (out.dot(new THREE.Vector3(centre.x, 0, centre.z)) < 0) out.negate()
+
+    // the door turns around one of its side edges (its pivot is in the middle, so move it around the hinge)
+    let doorMesh = null
+    door2.traverse((o) => { if (!doorMesh && o.isMesh) doorMesh = o })   // (the door is a mesh, or a group holding one)
+    if (!doorMesh) { state.leaving = false; return }
+    doorMesh.geometry.computeBoundingBox()
+    const bb = doorMesh.geometry.boundingBox
+    const halfW = ((bb.max.x - bb.min.x) / 2) * door2.scale.x
+    const pos0 = door2.position.clone(), quat0 = door2.quaternion.clone()
+    const hinge = pos0.clone().add(new THREE.Vector3(-halfW, 0, 0).applyQuaternion(quat0))
+    const outLocal = out.clone().applyQuaternion(parentQuat.clone().invert())
+    const yAxis = new THREE.Vector3(0, 1, 0)
+    const freeEdge = pos0.clone().sub(hinge).multiplyScalar(2)
+    const sign = freeEdge.clone().applyAxisAngle(yAxis, Math.PI / 2).dot(outLocal) > 0 ? 1 : -1
+
+    // a black panel in the doorway, so opening the door shows darkness instead of the wall behind it
+    const portal = new THREE.Mesh(
+        new THREE.PlaneGeometry(bb.max.x - bb.min.x, bb.max.y - bb.min.y),
+        new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }))
+    portal.position.copy(pos0).add(new THREE.Vector3((bb.max.x + bb.min.x) / 2 * door2.scale.x, (bb.max.y + bb.min.y) / 2 * door2.scale.y, 0).applyQuaternion(quat0))
+    portal.quaternion.copy(quat0)
+    portal.scale.set(door2.scale.x, door2.scale.y, 1)
+    parent.add(portal)
+
+    // the camera's path: from where it is now, to the front of the door, through it, and a little way into the dark
+    const start = camera.position.clone()
+    const forward = camera.getWorldDirection(new THREE.Vector3())
+    const D = DOOR_SCENE
+    const front = centre.clone().addScaledVector(out, -D.approach); front.y = (start.y + centre.y) / 2
+    const inside = centre.clone().addScaledVector(out, 0.25)
+    const beyond = centre.clone().addScaledVector(out, D.through)
+    const path = new THREE.CatmullRomCurve3([start, front, inside, beyond], false, 'centripetal')
+    const gaze = new THREE.CatmullRomCurve3([
+        start.clone().addScaledVector(forward, 3), centre.clone(), centre.clone().addScaledVector(out, 2.5), centre.clone().addScaledVector(out, 4),
+    ], false, 'centripetal')
+
+    doorScene = { t0: performance.now(), pos0, quat0, hinge, sign, path, gaze, portal, fov0: camera.fov, played: false, whiteDone: false }
+    sfx.doorOpen.currentTime = 0
+    sfx.doorOpen.play().catch(() => {})
+}
+
+function failDoorScene(error) {
+    console.error('[door two] the grass could not be shown', error)
+    const d = doorScene
+    if (!d) return
+    d.portal.parent.remove(d.portal)
+    door2.position.copy(d.pos0); door2.quaternion.copy(d.quat0)
+    doorScene = null
+    state.leaving = false
+    camera.fov = d.fov0; camera.updateProjectionMatrix()
+    setCameraView('room')
+    whiteFade.style.opacity = '0'
+}
+
+const doorTurn = new THREE.Quaternion()
+function updateDoorScene() {
+    const d = doorScene
+    if (!d) return
+    const D = DOOR_SCENE
+    const t = (performance.now() - d.t0) / 1000
+
+    // the door swings open around its hinge
+    const a = d.sign * THREE.MathUtils.degToRad(D.openDegrees) * easeSine((t - D.swingDelay) / D.swingTime)
+    doorTurn.setFromAxisAngle(rotateAxisY, a)
+    door2.quaternion.copy(doorTurn).multiply(d.quat0)
+    door2.position.copy(d.pos0).sub(d.hinge).applyQuaternion(doorTurn).add(d.hinge)
+
+    // the camera walks in (gentle start, gentle stop)
+    const u = easeSine(t / D.moveTime)
+    camera.position.copy(d.path.getPointAt(u))
+    camera.lookAt(d.gaze.getPointAt(u))
+
+    // then white
+    const w = easeSine((t - D.whiteStart) / D.whiteTime)
+    whiteFade.style.opacity = String(w)
+    if (w >= 1) {
+        if (grassWorld) enterGrass()   // (if the grass is still loading, the white just waits for it)
+    }
+}
+const rotateAxisY = new THREE.Vector3(0, 1, 0)
+
+// all white: swap to the grass scene and clear the room's page furniture away
+function enterGrass() {
+    doorScene = null
+    grassWorld.active = true
+    grassWorld.shownAt = performance.now()
+    renderer.outputEncoding = THREE.sRGBEncoding   // the grass pictures are shown exactly as painted
+    for (const child of [...document.body.children]) {
+        if (child === canvas || child === whiteFade || child.tagName === 'SCRIPT') continue
+        child.style.display = 'none'
+    }
+    document.body.style.cursor = 'default'
+    try { for (const sound of Object.values(sfx)) if (sound && sound.pause) sound.pause() } catch (e) {}
+    setTimeout(startChat, 1400)   // the chat window comes up once the white has mostly cleared
+}
+
+// The chat on the grass (public/pictochat.js, talks to server/pictochat-server.mjs).
+// While you test with `npm run dev` the chat server runs on this computer (port 8787) all by itself.
+// For the live site: deploy the free Cloudflare Worker (server/README.md, about 10 minutes) and write its address here, like 'wss://pictochat.YOURNAME.workers.dev/ws'.
+const CHAT_SERVER_URL = 'wss://pictochat.contactlondonyellow.workers.dev/ws'
+const CHAT_DEV_PORT = 8787
+function chatServerUrl() {
+    const host = location.hostname
+    if (host === 'localhost' || host === '127.0.0.1' || /^(192\.168|10)\./.test(host)) return (location.protocol === 'https:' ? 'wss://' : 'ws://') + host + ':' + CHAT_DEV_PORT
+    return CHAT_SERVER_URL
+}
+let chatStarted = false
+function startChat() {
+    if (chatStarted) return
+    chatStarted = true
+    import('./pictochat.js').then((m) => m.startPictoChat({ url: chatServerUrl() })).catch((e) => console.error('[chat] could not start', e))
+}
+
+function updateGrassWorld() {
+    const g = grassWorld
+    const aspect = window.innerWidth / window.innerHeight
+    if (g.camera.aspect !== aspect) { g.camera.aspect = aspect; g.camera.updateProjectionMatrix() }
+    renderer.render(g.scene, g.camera)
+    const clear = easeSine((performance.now() - g.shownAt) / 1000 / DOOR_SCENE.whiteOutTime)
+    whiteFade.style.opacity = String(1 - clear)
 }
 
 function toggleTV() {
@@ -3777,12 +3980,15 @@ function animate() {
     titleLookTarget.z = camera.position.z
     if (titleText) titleText.lookAt(titleLookTarget)
 
+    if (grassWorld && grassWorld.active) { updateGrassWorld(); return }   // we have left the room: only the grass is drawn
+
     updateHeadPhysics(dt)
-    updateHover(dt)
+    if (!doorScene) updateHover(dt)
     updateWind()
     updateSpeakers(dt)
     updateDoorTwo()
-    updateFreeCam(dt)
+    if (!doorScene) updateFreeCam(dt)
+    updateDoorScene()
     renderer.render(scene, camera)
     updateTapeWindow()
     updateDiscordText(dt, hoveredWorld?.box === discordBox && !state.leaving)
