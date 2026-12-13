@@ -3,7 +3,46 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image" href="shirt.ico" />
-    <meta name="viewport" content="width=506, initial-scale=1, user-scalable=no" />
+    <meta name="viewport" id="viewport" content="width=506, user-scalable=no" />
+    <script>
+    /* Phones: the shop is laid out 506px wide. Lock the zoom so exactly those 506px fill the phone's width,
+       on every phone size, and the visitor can't pinch or double-tap zoom the page.
+       (Wide screens and landscape phones use their real width at zoom 1. Desktop browsers ignore this tag.) */
+    (function () {
+      var DESIGN = 506, meta = document.getElementById('viewport');
+      function fit() {
+        var landscape = window.matchMedia('(orientation: landscape)').matches;
+        var a = screen.width, b = screen.height;            // iPhones always report portrait numbers, Androids swap them: handle both
+        var w = landscape ? Math.max(a, b) : Math.min(a, b);
+        var c;
+        if (w && w < DESIGN) {
+          var s = (w / DESIGN).toFixed(4);
+          c = 'width=' + DESIGN + ', initial-scale=' + s + ', minimum-scale=' + s + ', maximum-scale=' + s + ', user-scalable=no';
+        } else {
+          c = 'width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no';
+        }
+        if (meta.getAttribute('content') !== c) meta.setAttribute('content', c);
+      }
+      fit();
+      window.addEventListener('orientationchange', function () { setTimeout(fit, 250); });
+      window.addEventListener('resize', fit);
+
+      /* iPhone browsers ignore user-scalable=no, so cancel the pinch gesture itself: on the page and inside the shop's iframes */
+      function noZoom(doc) {
+        if (!doc || doc.__noZoom) return;
+        doc.__noZoom = true;
+        var stop = function (e) { if (e.cancelable) e.preventDefault(); };
+        ['gesturestart', 'gesturechange', 'gestureend'].forEach(function (t) { doc.addEventListener(t, stop, { passive: false }); });
+        doc.addEventListener('touchmove', function (e) { if (e.touches.length > 1 && e.cancelable) e.preventDefault(); }, { passive: false });
+        if (doc.documentElement) doc.documentElement.style.touchAction = 'pan-x pan-y';   // Android: no pinch, no double-tap zoom
+      }
+      noZoom(document);
+      setInterval(function () {
+        var f = document.querySelectorAll('iframe');
+        for (var i = 0; i < f.length; i++) { try { noZoom(f[i].contentDocument); } catch (e) {} }
+      }, 500);
+    })();
+    </script>
     <title>GLASSHEAD STORE</title>
 
     <script src="https://code.jquery.com/jquery-3.6.3.min.js" integrity="sha256-pvPw+upLPUjgMXY0G+8O0xUf+/Im1MZjXxxgOcBQBXU=" crossorigin="anonymous"></script>
@@ -497,6 +536,7 @@
 
     /* ---- big preview window: appears over the buy options while the photo is hovered ---- */
     var panel = null, chip = null, level = START, img = null, shownUrl = '', ratio = 1, geo = null;
+    var touchOn = false, pinned = false, lens = null;   // phones: preview opened by touch / kept open after a pinch
     var themes = {};
 
     function ensure() {
@@ -577,7 +617,15 @@
       var size = iw + 'px ' + ih + 'px', pos = ox + 'px ' + oy + 'px';
       panel.style.backgroundSize = size + ', ' + size;
       panel.style.backgroundPosition = pos + ', ' + pos;
-      chip.textContent = level.toFixed(1) + '\u00d7   scroll to zoom';
+      chip.textContent = level.toFixed(1) + '\u00d7   ' + (touchOn ? (pinned ? 'pinch to zoom \u00b7 tap outside to close' : 'pinch to zoom') : 'scroll to zoom');
+      if (touchOn && lens) {
+        // the square on the small photo shows which part is in the preview
+        var lw = r.width * Math.min(1, inner.w / iw), lh = r.height * Math.min(1, inner.h / ih);
+        lens.style.width = lw + 'px'; lens.style.height = lh + 'px';
+        lens.style.left = (r.left + fx * (r.width - lw)) + 'px';
+        lens.style.top = (r.top + fy * (r.height - lh)) + 'px';
+        lens.classList.add('on');
+      }
     }
     // the photo AND the blank space around it (between the arrows) all count as 'over the photo'
     function isMain(t) { return !!(t && t.closest && t.closest('.main-image-wrapper') && !t.closest('.carousel-button')); }
@@ -592,7 +640,10 @@
         shownUrl = url; theme(url);
       }
     }
+    var lastTouch = 0;   // phones send fake mouse events after a tap: the touch code below handles phones
+    function fakeMouse() { return Date.now() - lastTouch < 1000; }
     d.addEventListener('mouseover', function (e) {
+      if (fakeMouse() || touchOn) return;
       if (!isMain(e.target)) return;
       img = d.querySelector('.shopify-buy__product__variant-img');
       if (!img) return;
@@ -601,11 +652,13 @@
       paint(e);
     });
     d.addEventListener('mousemove', function (e) {
+      if (fakeMouse() || touchOn) return;
       if (!img || !panel || !panel.classList.contains('on')) return;
       sync();
       paint(e);
     });
     d.addEventListener('mouseout', function (e) {
+      if (fakeMouse() || touchOn) return;
       if (!isMain(e.target)) return;
       if (e.relatedTarget && isMain(e.relatedTarget)) return;   // still over the photo area (just moved between its parts)
       if (panel) panel.classList.remove('on');
@@ -617,6 +670,145 @@
       paint(e);
     }, { passive: false });
     window.addEventListener('resize', function () { if (panel && panel.classList.contains('on')) place(); });
+
+    /* ================= PHONES =================
+       - the popup stacks (photo on top, options under it) so nothing is cut off
+       - the colour pictures under the photo are big enough to see and tap
+       - press and hold the photo: the zoomed preview shows while you hold, drag to move around, let go to close
+       - pinch the photo: the preview opens and stays; pinch again to zoom, drag on the photo to move the square, tap anywhere else to close */
+    var ms = d.createElement('style');
+    ms.textContent =
+      '@media (max-width:640px){' +
+        '.shopify-buy__modal{width:calc(100% - 16px) !important;max-width:none !important;margin:10px auto 30px !important;left:0 !important;right:0 !important}' +
+        '.shopify-buy__layout-horizontal > *,.shopify-buy__layout-horizontal .shopify-buy__product-img-wrapper{float:none !important;width:auto !important;max-width:100% !important;margin-left:0 !important;margin-right:0 !important}' +
+        '.shopify-buy__layout-horizontal .shopify-buy__product__title,.shopify-buy__layout-horizontal .shopify-buy__product__price{left:0 !important}' +
+        '.shopify-buy__layout-horizontal .shopify-buy__product__title{font-size:26px !important;padding-right:34px}' +
+        '.main-image-wrapper{max-width:430px;margin:0 auto !important}' +
+        '.shopify-buy__product__variant-img{width:100% !important;height:auto !important}' +
+        '.shopify-buy__carousel{display:flex !important;flex-wrap:wrap;justify-content:center;gap:10px;margin:12px 0 4px !important;min-height:0 !important}' +
+        '.shopify-buy__carousel-item{flex:0 0 64px;width:64px !important;height:64px !important;margin:0 !important;background-size:cover !important;background-position:center !important;opacity:1 !important;border:2px solid #bbb !important;background-color:#fff}' +
+        '.shopify-buy__carousel-item:before{display:none !important}' +
+        '.shopify-buy__carousel-item img{width:100%;height:100%;object-fit:cover}' +
+        '.shopify-buy__carousel-item--selected{border:3px solid #111 !important;box-shadow:2px 2px 0 #fe91ff}' +
+      '}' +
+      '.main-image-wrapper,.main-image-wrapper img{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}' +
+      '.sw-lens{position:fixed;display:none;z-index:51;pointer-events:none;box-sizing:border-box;border:2px solid #fe91ff;outline:2px solid #111;background:rgba(254,145,255,.12)}' +
+      '.sw-lens.on{display:block}';
+    d.head.appendChild(ms);
+
+    var HOLD_MS = 260, SLOP = 10;
+    var holdTimer = null, start = null, pinch = null, last = null, eatClick = 0;
+
+    function pointOf(t) { return { clientX: t.clientX, clientY: t.clientY }; }
+    function midOf(a, b) { return { clientX: (a.clientX + b.clientX) / 2, clientY: (a.clientY + b.clientY) / 2 }; }
+    function dist(a, b) { return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1; }
+    function onPhoto(t) { return isMain(d.elementFromPoint(t.clientX, t.clientY) || t.target); }
+
+    // phone placement: the biggest free space above or below the photo, full width; if there is none, the lower part of the screen
+    function placeTouch() {
+      var w = d.defaultView, vw = w.innerWidth, vh = w.innerHeight;
+      var box = (d.querySelector('.main-image-wrapper') || img).getBoundingClientRect();
+      var below = vh - box.bottom - 18, above = box.top - 18, h, top;
+      if (below >= 170 && below >= above) { h = Math.min(below, vw); top = box.bottom + 8; }
+      else if (above >= 170) { h = Math.min(above, vw); top = box.top - 8 - h; }
+      else { h = Math.min(vh * 0.48, vw); top = vh - h - 10; }
+      geo = { left: 10, top: top, width: vw - 20, height: h };
+      panel.style.left = geo.left + 'px'; panel.style.top = geo.top + 'px';
+      panel.style.width = geo.width + 'px'; panel.style.height = geo.height + 'px';
+    }
+    function openTouch(p) {
+      img = d.querySelector('.shopify-buy__product__variant-img');
+      if (!img) return false;
+      ensure();
+      if (!lens || !lens.isConnected) { lens = d.createElement('div'); lens.className = 'sw-lens'; d.body.appendChild(lens); }
+      touchOn = true;
+      placeTouch(); sync();
+      panel.classList.add('on');
+      last = p; paint(p);
+      return true;
+    }
+    function closeTouch() {
+      touchOn = false; pinned = false; pinch = null;
+      if (panel) panel.classList.remove('on');
+      if (lens) lens.classList.remove('on');
+    }
+    function cancelHold() { if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; } }
+
+    d.addEventListener('touchstart', function (e) {
+      lastTouch = Date.now();
+      var t = e.touches;
+      if (t.length >= 2) {
+        cancelHold();
+        if (!touchOn && !(onPhoto(t[0]) || onPhoto(t[1]))) return;
+        var m = midOf(t[0], t[1]);
+        if (!touchOn && !openTouch(m)) return;
+        pinned = true; start = null;
+        pinch = { d: dist(t[0], t[1]), level: level };
+        if (e.cancelable) e.preventDefault();
+        return;
+      }
+      var p = pointOf(t[0]);
+      if (!onPhoto(t[0])) {
+        // a tap anywhere off the photo closes a pinned preview (and doesn't also press what was under it)
+        if (touchOn) { closeTouch(); eatClick = Date.now(); }
+        return;
+      }
+      if (touchOn) { start = { x: p.clientX, y: p.clientY, live: true }; last = p; paint(p); if (e.cancelable) e.preventDefault(); return; }
+      // not open yet: a short hold opens it (a quick swipe still scrolls the page)
+      start = { x: p.clientX, y: p.clientY, live: false };
+      cancelHold();
+      holdTimer = setTimeout(function () {
+        holdTimer = null;
+        if (start && openTouch({ clientX: start.x, clientY: start.y })) start.live = true;
+      }, HOLD_MS);
+    }, { passive: false });
+
+    d.addEventListener('touchmove', function (e) {
+      var t = e.touches;
+      if (pinch && t.length >= 2) {
+        level = Math.min(MAX, Math.max(MIN, pinch.level * dist(t[0], t[1]) / pinch.d));
+        last = midOf(t[0], t[1]); paint(last);
+        if (e.cancelable) e.preventDefault();
+        return;
+      }
+      if (!start) return;
+      var p = pointOf(t[0]);
+      if (!start.live) {
+        if (Math.abs(p.clientX - start.x) > SLOP || Math.abs(p.clientY - start.y) > SLOP) { cancelHold(); start = null; }   // it's a scroll
+        return;
+      }
+      sync(); last = p; paint(p);
+      if (e.cancelable) e.preventDefault();
+    }, { passive: false });
+
+    d.addEventListener('touchend', function (e) {
+      lastTouch = Date.now();
+      cancelHold();
+      if (pinch) { if (e.touches.length < 2) pinch = null; if (e.touches.length === 1) start = { x: e.touches[0].clientX, y: e.touches[0].clientY, live: true }; return; }
+      if (e.touches.length) return;
+      var wasLive = start && start.live;
+      start = null;
+      if (wasLive) eatClick = Date.now();
+      if (wasLive && !pinned) closeTouch();     // press-and-hold preview closes when you let go
+    }, { passive: false });
+    d.addEventListener('touchcancel', function () { cancelHold(); start = null; pinch = null; if (!pinned) closeTouch(); });
+
+    // swallow the click that follows a hold, a drag or a closing tap
+    d.addEventListener('click', function (e) {
+      if (Date.now() - eatClick < 700) { e.preventDefault(); e.stopPropagation(); eatClick = 0; }
+    }, true);
+    d.addEventListener('contextmenu', function (e) { if (touchOn || isMain(e.target)) e.preventDefault(); });
+
+    // keep the preview and the square lined up if the popup scrolls, rotates or the photo changes
+    function relayout() { if (touchOn && panel && panel.classList.contains('on')) { placeTouch(); sync(); if (last) paint(last); } }
+    d.addEventListener('scroll', relayout, true);
+    d.defaultView.addEventListener('resize', relayout);
+    // the popup closed (X or background): drop the preview too
+    setInterval(function () {
+      if (!touchOn) return;
+      var m = d.querySelector('.shopify-buy__modal');
+      if (!m || !m.offsetParent || !d.querySelector('.shopify-buy__product__variant-img')) closeTouch();
+    }, 500);
   }
 
   function scan() {

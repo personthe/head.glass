@@ -8,7 +8,16 @@
 
     <meta charset="UTF-8">
     <meta http-equiv="X-UA-Compatible" content="IE=edge">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no">
+    <script>
+    /* no page zoom on phones (iPhones ignore user-scalable=no, so cancel the pinch gesture; touch events still reach the 3D room) */
+    (function () {
+      var stop = function (e) { if (e.cancelable) e.preventDefault(); };
+      ['gesturestart', 'gesturechange', 'gestureend'].forEach(function (t) { document.addEventListener(t, stop, { passive: false }); });
+      document.addEventListener('touchmove', function (e) { if (e.touches.length > 1 && e.cancelable) e.preventDefault(); }, { passive: false });
+      document.documentElement.style.touchAction = 'pan-x pan-y';
+    })();
+    </script>
     <link rel="stylesheet" href="stylesheet.css">
     <link rel="manifest" href="/assets/manifest-CkVYLVqT.json">
     <link rel="icon" type="image/x-icon" href="head.ico">
@@ -24,8 +33,6 @@
 
 <body> 
 
-    <meta name="viewport" 
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=0">
 
     
     <div class="yes" ></div> 
