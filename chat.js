@@ -375,6 +375,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     }
     let triedRooms = 0
     // ---- admin / banned / muted ----
+    const ADMIN_KEY = 'gh-chat-admin'            // the saved admin login (a long random token the server made: it is not the password)
     let banned = false, isAdmin = false, adminPass = null, aState = null
     const muteText = (mute) => mute === -1 ? 'until an admin unmutes them' : mute > 0 ? 'until ' + new Date(mute).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + (new Date(mute).toDateString() === new Date().toDateString() ? '' : ' on ' + new Date(mute).toLocaleDateString()) : ''
     function showBanned(text) {
@@ -392,8 +393,9 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     }
     function handle(m) {
         if (m.t === 'banned') { showBanned(m.msg); return }
-        if (m.t === 'a-ok') { isAdmin = true; if (myTab) myTab.classList.add('adm'); renderAdmin(); return }
-        if (m.t === 'a-out') { isAdmin = false; adminPass = null; aState = null; if (myTab) myTab.classList.remove('adm'); renderAdmin(); return }
+        if (m.t === 'a-ok') { if (m.token) { try { localStorage.setItem(ADMIN_KEY, m.token) } catch (e) {} } isAdmin = true; if (myTab) myTab.classList.add('adm'); renderAdmin(); return }
+        if (m.t === 'a-bad') { try { localStorage.removeItem(ADMIN_KEY) } catch (e) {} return }
+        if (m.t === 'a-out') { try { localStorage.removeItem(ADMIN_KEY) } catch (e) {} isAdmin = false; adminPass = null; aState = null; if (myTab) myTab.classList.remove('adm'); renderAdmin(); return }
         if (m.t === 'a-state') { aState = m; renderAdmin(); return }
         if (m.t === 'a-note') { adminNote(m.msg, true); return }
         if (m.t === 'a-log') { gotLog(m); return }
@@ -426,6 +428,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             for (const x of members) if (x.name !== me.name) onPeerFlags(x.name, { admin: !!x.admin, mute: x.mute || 0 })
             for (const x of members) if (x.pos && x.name !== me.name) onPeer(x.name, colorOf(x.color), x.pos)
             if (adminPass && !isAdmin) send({ t: 'admin', pass: adminPass })     // (logged in before the connection dropped)
+            else if (!isAdmin) { let token = null; try { token = localStorage.getItem(ADMIN_KEY) } catch (e) {} if (token) send({ t: 'a-resume', token }) }   // (logged in on an earlier visit)
             updateMuteBar()
             return
         }
