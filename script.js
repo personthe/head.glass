@@ -292,6 +292,7 @@ function rightClickMessage(count) {
 }
 
 document.addEventListener('contextmenu', (event) => {
+    if (grassWorld && grassWorld.active) { event.preventDefault(); return }   // on the grass right-click pauses / resumes walking: no messages there
     rightClickCount++
 
     const note = document.createElement('nobr')
@@ -2597,17 +2598,18 @@ const GRASS = {
     camera: { position: [45.591, 0.637, 35.303], lookAt: [42.019, 0.019, 31.859], fov: 61.25 },
 }
 const DOOR_SCENE = {
-    openDegrees: 105,         // how far the door swings
-    swingDelay: 0.2,          // seconds before it starts
-    swingTime: 1.7,           // seconds it takes
-    moveTime: 4.8,            // seconds the camera takes to walk through the doorway
-    approach: 0.9,            // the camera passes this far in front of the door (room units)
-    through: 1.8,             // ... and ends this far past it, in the dark
-    whiteStart: 3.7,          // seconds when the fade to white starts
-    whiteTime: 1.3,           // ... and how long it takes
+    openDegrees: 100,         // how far the door swings (it opens INTO the room, so you always see it)
+    swingTime: 1.1,           // seconds it takes
+    moveTime: 2.4,            // seconds the camera takes to go from where it is, through the doorway, into the dark
+    fovTo: 55,                // the camera widens a little on the way (the room view is a narrow 35)
+    through: 0.9,             // how far past the doorway the camera ends (inside the dark corridor)
+    whiteStart: 1.85,         // seconds when the fade to white starts (the camera is just going through the door)
+    whiteTime: 0.5,           // ... and how long it takes
     whiteOutTime: 2.4,        // seconds the white takes to clear once we are on the grass
 }
 const easeSine = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : 0.5 - 0.5 * Math.cos(Math.PI * x))
+const easeInOutCubic = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2)
+const easeOutCubic = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : 1 - Math.pow(1 - x, 3))
 
 const whiteFade = document.createElement('div')
 whiteFade.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;background:#fff;opacity:0;pointer-events:none;z-index:2147483000'
@@ -2630,6 +2632,29 @@ function loadGrassWorld() {
     return grassPromise
 }
 
+// A dark corridor behind a doorway: a black panel in the door frame (so the opened door shows darkness, not the wall)
+// and a black box behind it that the camera can fly into without ever seeing the sky outside the room.
+// centre = middle of the doorway, out = the way out of the room, width / height of the doorway, quat = how the door sits.
+function makeDarkDoorway(centre, out, width, height) {
+    const group = new THREE.Group()
+    const black = new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
+    const look = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), out)
+    const panel = new THREE.Mesh(new THREE.PlaneGeometry(width, height), black)
+    panel.position.copy(centre).addScaledVector(out, 0.004)
+    panel.quaternion.copy(look)
+    panel.visible = false            // (shown once the door starts to open: before that it would show through the closed door)
+    group.userData.panel = panel
+    const depth = 4
+    const corridor = new THREE.Mesh(new THREE.BoxGeometry(width + 0.3, height + 0.3, depth), new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.BackSide }))
+    corridor.position.copy(centre).addScaledVector(out, depth / 2 + 0.01)
+    corridor.quaternion.copy(look)
+    corridor.visible = false
+    group.userData.corridor = corridor
+    group.add(panel, corridor)
+    scene.add(group)
+    return group
+}
+
 function startDoorScene() {
     if (fpsMode && freeCamExit) freeCamExit()
     state.leaving = true            // switches off hovering, picking up the head, etc. while this plays
@@ -2638,52 +2663,55 @@ function startDoorScene() {
 
     roomGroup.updateMatrixWorld(true)
     const parent = door2.parent
-    const box = new THREE.Box3().setFromObject(door2)
-    const centre = box.getCenter(new THREE.Vector3())
-
-    // which way is "out" (away from the room): the door's thin direction, pointing away from the middle of the room
-    const parentQuat = parent.getWorldQuaternion(new THREE.Quaternion())
-    const doorQuatWorld = door2.getWorldQuaternion(new THREE.Quaternion())
-    const out = new THREE.Vector3(0, 0, 1).applyQuaternion(doorQuatWorld)
-    out.y = 0; out.normalize()
-    if (out.dot(new THREE.Vector3(centre.x, 0, centre.z)) < 0) out.negate()
-
-    // the door turns around one of its side edges (its pivot is in the middle, so move it around the hinge)
     let doorMesh = null
     door2.traverse((o) => { if (!doorMesh && o.isMesh) doorMesh = o })   // (the door is a mesh, or a group holding one)
     if (!doorMesh) { state.leaving = false; return }
     doorMesh.geometry.computeBoundingBox()
     const bb = doorMesh.geometry.boundingBox
-    const halfW = ((bb.max.x - bb.min.x) / 2) * door2.scale.x
+
+    // the door's own edges, measured from its shape (in this model the door's pivot already sits on its hinge edge)
     const pos0 = door2.position.clone(), quat0 = door2.quaternion.clone()
-    const hinge = pos0.clone().add(new THREE.Vector3(-halfW, 0, 0).applyQuaternion(quat0))
+    const edge = (x, y) => new THREE.Vector3(x * door2.scale.x, y * door2.scale.y, 0).applyQuaternion(quat0).add(pos0)   // (in the parent's space)
+    const midY = (bb.min.y + bb.max.y) / 2
+    // the knob is on the free edge: the hinge is the other side
+    let knobX = bb.max.x
+    door2.traverse((o) => { if (o.isMesh && o !== doorMesh) { o.geometry.computeBoundingBox(); knobX = (o.geometry.boundingBox.min.x + o.geometry.boundingBox.max.x) / 2 } })
+    const hingeOnMin = Math.abs(knobX - bb.max.x) < Math.abs(knobX - bb.min.x)
+    const hinge = edge(hingeOnMin ? bb.min.x : bb.max.x, midY)
+    const freeEdge = edge(hingeOnMin ? bb.max.x : bb.min.x, midY)
+    const hingeW = parent.localToWorld(hinge.clone()), freeW = parent.localToWorld(freeEdge.clone())
+    const topW = parent.localToWorld(edge((bb.min.x + bb.max.x) / 2, bb.max.y)), botW = parent.localToWorld(edge((bb.min.x + bb.max.x) / 2, bb.min.y))
+    const centre = hingeW.clone().add(freeW).multiplyScalar(0.5); centre.y = (topW.y + botW.y) / 2
+    const width = hingeW.distanceTo(freeW), height = Math.abs(topW.y - botW.y)
+
+    // which way is "out" (away from the room): across the door, pointing away from the middle of the room
+    const along = freeW.clone().sub(hingeW).setY(0).normalize()
+    const out = new THREE.Vector3(-along.z, 0, along.x)
+    if (out.dot(new THREE.Vector3(centre.x, 0, centre.z)) < 0) out.negate()
+
+    // the door swings INTO the room, so it stays in view
+    const parentQuat = parent.getWorldQuaternion(new THREE.Quaternion())
     const outLocal = out.clone().applyQuaternion(parentQuat.clone().invert())
-    const yAxis = new THREE.Vector3(0, 1, 0)
-    const freeEdge = pos0.clone().sub(hinge).multiplyScalar(2)
-    const sign = freeEdge.clone().applyAxisAngle(yAxis, Math.PI / 2).dot(outLocal) > 0 ? 1 : -1
+    const freeDir = freeEdge.clone().sub(hinge)
+    const sign = freeDir.applyAxisAngle(rotateAxisY, Math.PI / 2).dot(outLocal) > 0 ? -1 : 1
 
-    // a black panel in the doorway, so opening the door shows darkness instead of the wall behind it
-    const portal = new THREE.Mesh(
-        new THREE.PlaneGeometry(bb.max.x - bb.min.x, bb.max.y - bb.min.y),
-        new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }))
-    portal.position.copy(pos0).add(new THREE.Vector3((bb.max.x + bb.min.x) / 2 * door2.scale.x, (bb.max.y + bb.min.y) / 2 * door2.scale.y, 0).applyQuaternion(quat0))
-    portal.quaternion.copy(quat0)
-    portal.scale.set(door2.scale.x, door2.scale.y, 1)
-    parent.add(portal)
+    const dark = makeDarkDoorway(centre, out, width, height)
 
-    // the camera's path: from where it is now, to the front of the door, through it, and a little way into the dark
+    // camera: one smooth curve from where it is to the middle of the doorway and a little way into the dark.
+    // It leaves going the way it already looks, and arrives going straight through the door.
     const start = camera.position.clone()
     const forward = camera.getWorldDirection(new THREE.Vector3())
-    const D = DOOR_SCENE
-    const front = centre.clone().addScaledVector(out, -D.approach); front.y = (start.y + centre.y) / 2
-    const inside = centre.clone().addScaledVector(out, 0.25)
-    const beyond = centre.clone().addScaledVector(out, D.through)
-    const path = new THREE.CatmullRomCurve3([start, front, inside, beyond], false, 'centripetal')
-    const gaze = new THREE.CatmullRomCurve3([
-        start.clone().addScaledVector(forward, 3), centre.clone(), centre.clone().addScaledVector(out, 2.5), centre.clone().addScaledVector(out, 4),
-    ], false, 'centripetal')
+    const eye = centre.clone()
+    const dist = start.distanceTo(eye)
+    const path = new THREE.CubicBezierCurve3(
+        start,
+        start.clone().addScaledVector(forward, dist * 0.3),
+        eye.clone().addScaledVector(out, -dist * 0.4),
+        eye.clone().addScaledVector(out, DOOR_SCENE.through))
+    // where the camera looks: from what it looks at now, over to the door, then on into the dark
+    const gaze = new THREE.QuadraticBezierCurve3(start.clone().addScaledVector(forward, dist), eye.clone(), eye.clone().addScaledVector(out, 4))
 
-    doorScene = { t0: performance.now(), pos0, quat0, hinge, sign, path, gaze, portal, fov0: camera.fov, played: false, whiteDone: false }
+    doorScene = { t0: performance.now(), last: performance.now(), pos0, quat0, hinge, sign, path, gaze, dark, fov0: camera.fov, look: new THREE.Quaternion().copy(camera.quaternion) }
     sfx.doorOpen.currentTime = 0
     sfx.doorOpen.play().catch(() => {})
 }
@@ -2692,7 +2720,7 @@ function failDoorScene(error) {
     console.error('[door two] the grass could not be shown', error)
     const d = doorScene
     if (!d) return
-    d.portal.parent.remove(d.portal)
+    scene.remove(d.dark)
     door2.position.copy(d.pos0); door2.quaternion.copy(d.quat0)
     doorScene = null
     state.leaving = false
@@ -2702,22 +2730,31 @@ function failDoorScene(error) {
 }
 
 const doorTurn = new THREE.Quaternion()
+const doorLookHelper = new THREE.PerspectiveCamera()
 function updateDoorScene() {
     const d = doorScene
     if (!d) return
     const D = DOOR_SCENE
-    const t = (performance.now() - d.t0) / 1000
+    const now = performance.now()
+    const t = (now - d.t0) / 1000
+    const dt = Math.min(0.05, (now - d.last) / 1000); d.last = now
 
-    // the door swings open around its hinge
-    const a = d.sign * THREE.MathUtils.degToRad(D.openDegrees) * easeSine((t - D.swingDelay) / D.swingTime)
+    // the door swings open around its hinge (quick, then settles)
+    const a = d.sign * THREE.MathUtils.degToRad(D.openDegrees) * easeOutCubic(t / D.swingTime)
     doorTurn.setFromAxisAngle(rotateAxisY, a)
     door2.quaternion.copy(doorTurn).multiply(d.quat0)
     door2.position.copy(d.pos0).sub(d.hinge).applyQuaternion(doorTurn).add(d.hinge)
+    d.dark.userData.panel.visible = d.dark.userData.corridor.visible = Math.abs(a) > 0.04
 
-    // the camera walks in (gentle start, gentle stop)
-    const u = easeSine(t / D.moveTime)
-    camera.position.copy(d.path.getPointAt(u))
-    camera.lookAt(d.gaze.getPointAt(u))
+    // the camera glides along its curve (gentle start, gentle stop) and turns smoothly toward where it should look
+    const u = easeInOutCubic(t / D.moveTime)
+    camera.position.copy(d.path.getPoint(u))
+    doorLookHelper.position.copy(camera.position)
+    doorLookHelper.lookAt(d.gaze.getPoint(Math.min(1, u * 1.1)))
+    d.look.slerp(doorLookHelper.quaternion, 1 - Math.exp(-14 * dt))
+    camera.quaternion.copy(d.look)
+    camera.fov = d.fov0 + (D.fovTo - d.fov0) * u
+    camera.updateProjectionMatrix()
 
     // then white
     const w = easeSine((t - D.whiteStart) / D.whiteTime)
@@ -2726,6 +2763,7 @@ function updateDoorScene() {
         if (grassWorld) enterGrass()   // (if the grass is still loading, the white just waits for it)
     }
 }
+
 const rotateAxisY = new THREE.Vector3(0, 1, 0)
 
 // all white: swap to the grass scene and clear the room's page furniture away
@@ -2738,15 +2776,15 @@ function enterGrass() {
         if (child === canvas || child === whiteFade || child.tagName === 'SCRIPT') continue
         child.style.display = 'none'
     }
-    document.body.style.cursor = 'default'
+    document.body.style.cursor = 'url("./imges/mousemain.png"), auto'   // the same mouse picture as in the room
     try { for (const sound of Object.values(sfx)) if (sound && sound.pause) sound.pause() } catch (e) {}
     setTimeout(startChat, 1400)   // the chat window comes up once the white has mostly cleared
 }
 
-// The chat on the grass (public/pictochat.js, talks to server/pictochat-server.mjs).
+// The chat on the grass (public/chat.js, talks to server/chat-server.mjs or the Cloudflare worker).
 // While you test with `npm run dev` the chat server runs on this computer (port 8787) all by itself.
-// For the live site: deploy the free Cloudflare Worker (server/README.md, about 10 minutes) and write its address here, like 'wss://pictochat.YOURNAME.workers.dev/ws'.
-const CHAT_SERVER_URL = 'wss://pictochat.contactlondonyellow.workers.dev/ws'
+// For the live site: deploy the free Cloudflare Worker (server/README.md, about 10 minutes) and write its address here, like 'wss://glasshead-chat.YOURNAME.workers.dev/ws'.
+const CHAT_SERVER_URL = 'wss://glasshead-chat.contactlondonyellow.workers.dev/ws'
 const CHAT_DEV_PORT = 8787
 function chatServerUrl() {
     const host = location.hostname
@@ -2757,13 +2795,14 @@ let chatStarted = false
 function startChat() {
     if (chatStarted) return
     chatStarted = true
-    import('./pictochat.js').then((m) => {
-        const chat = m.startPictoChat({
+    import('./chat.js').then((m) => {
+        const chat = m.startChatWindows({
             url: chatServerUrl(),
             onHome: () => { location.href = location.pathname },                       // HOME = back to the room
             onPeer: (name, colour, p) => grassWorld && grassWorld.setPeer(name, colour, p),   // other people walking on the grass
             onPeerRename: (from, to) => grassWorld && grassWorld.renamePeer(from, to),
             onPeersReset: () => grassWorld && grassWorld.clearPeers(),
+            onSay: (name, colour, drawing) => grassWorld && grassWorld.say(name, colour, drawing),     // speech bubble over them
         })
         if (grassWorld) {
             grassWorld.onUi = (hidden) => chat.setHidden(hidden)                         // walking (glasshead cheat) hides the windows
@@ -2830,10 +2869,19 @@ function toggleLights() {
     state.lightsOn = !state.lightsOn
 }
 
+const blackFade = document.createElement('div')
+blackFade.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;background:#000;opacity:0;pointer-events:none;z-index:2147483000'
+document.body.appendChild(blackFade)
+// coming back with the browser's Back button can show the page as it was left (black): clear it
+window.addEventListener('pageshow', () => { blackFade.style.transition = 'none'; blackFade.style.opacity = '0' })
+
 function visitCloset() {
     if (freeCamExit) freeCamExit()
     state.leaving = true
     sfx.zoom.play()
+    // the camera ends up outside the room (where the night sky is): the screen goes black just before that
+    blackFade.style.transition = 'opacity 0.2s ease-in 0.22s'
+    blackFade.style.opacity = '1'
     gsap.to(camera.position, { duration: 0.4, delay: 0,   x: -1.5596902001295, y: 1.5, z: 1 })
     gsap.to(camera.position, { duration: 0.4, delay: 0.1, x: -1, y: 1, z: -3 })
     gsap.to(camera.rotation, { duration: 0.4, delay: 0,   x: -0.3, y: 0.5, z: 0 })

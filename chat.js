@@ -1,35 +1,44 @@
 // =====================================================================
-//  PICTOCHAT  -  the chat on the grass (inspired by the Nintendo DS chat)
+//  THE CHAT  -  the drawing chat on the grass
 //
-//  startPictoChat({ url })  shows:
+//  startChatWindows({ url })  shows:
 //    1. a window asking for your name
 //    2. then three windows you can drag anywhere (by their orange title bar): Chat (the feed), Who's here, and Message
 //       Message: draw with the pen, write with the text tool (click anywhere in the box and type), any colour, any size
 //
+//    3. while you walk around (glasshead cheat) the windows hide and a see-through live chat sits on the right instead
+//  Nothing from other people can ever be a link or a picture from somewhere else: names and text are only ever shown as plain text,
+//  and the only pictures shown are drawings made in this chat (checked here and on the server).
+//
 //  Everything lives in its own sealed-off box (a shadow root), so the page's own styles can't bend it out of shape.
-//  Talks to server/pictochat-server.mjs or the Cloudflare worker. What other people send is shown as text / a picture, never as HTML.
+//  Talks to server/chat-server.mjs or the Cloudflare worker. What other people send is shown as text / a picture, never as HTML.
 // =====================================================================
 const DRAW_W = 230, DRAW_H = 80, LINE = 16                  // smallest message box: 230 x 80 little pixels (it grows with the Message window), lines are 16 tall
 const MAX_DRAW = 700                                         // the server takes drawings up to 700 x 700 little pixels
-const SAVED_KEY = 'pc-saved-drawings', MAX_SAVED = 40
+const SAVED_KEY = 'gh-chat-saved', MAX_SAVED = 40
 const MAX_NAME = 10, MAX_TEXT = 200
 const COLORS = ['#f08a00', '#e0405a', '#2fa84f', '#3a6fd8', '#9a4fd0', '#10a3a3', '#b8703a', '#d04fa0']   // one per person
 const PALETTE = ['#000000', '#555555', '#999999', '#ffffff', '#e0182d', '#f08a00', '#f5d60a', '#7ad000', '#10a050', '#10b8c8', '#2a64e0', '#7a3fd0', '#e04fb0', '#8a5a2a', '#ffb0a0', '#a0e0ff']
 const ROOMS = ['A', 'B', 'C', 'D']           // (only one chat for now: you join the first room that has space)
-const LAYOUT_KEY = 'pc-layout-2'
+const LAYOUT_KEY = 'gh-chat-layout-3'      // (a new name, so everybody gets the new default placement once)
+const NAME_KEY = 'gh-chat-name'
+// (moves what this browser kept under the old names to the new ones, once)
+try { for (const [from, to] of [['pc-saved-drawings', SAVED_KEY], ['pc-name', NAME_KEY]]) { const v = localStorage.getItem(from); if (v !== null) { if (localStorage.getItem(to) === null) localStorage.setItem(to, v); localStorage.removeItem(from) } } } catch (e) {}
+const SAFE_DRAWING = /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/   // the only kind of picture ever shown: a drawing from this chat
 
 const CSS = `
 :host{all:initial}
+*{cursor:var(--cur-main)}
+button,.bar,.rz,.tab.mine,.saved div,.pop .swatches span,.bar .x,.namebtn{cursor:var(--cur-click)!important}
 *{box-sizing:border-box;margin:0;padding:0;font-family:Arial,Helvetica,sans-serif}
 canvas,img.draw{image-rendering:pixelated;image-rendering:crisp-edges}
 .win{position:fixed;display:flex;flex-direction:column;background:#f7f7f4;border:2px solid #1b1b1b;border-radius:6px;box-shadow:0 10px 30px rgba(0,0,0,.45);overflow:hidden;color:#222;font-size:13px;-webkit-user-select:none;user-select:none;touch-action:none}
-.bar{display:flex;align-items:center;height:24px;padding:0 8px;background:#f2a623;color:#fff;font-size:13px;font-weight:bold;text-shadow:0 1px 0 rgba(0,0,0,.35);cursor:grab;touch-action:none}
-.bar:active{cursor:grabbing}
+.bar{display:flex;align-items:center;height:24px;padding:0 8px;background:#f2a623;color:#fff;font-size:13px;font-weight:bold;text-shadow:0 1px 0 rgba(0,0,0,.35);touch-action:none}
 .bar .grip{margin-left:auto;opacity:.7;letter-spacing:-2px}
 .body{display:block;position:relative;flex:1;min-height:0}
-.rz{position:absolute;right:0;bottom:0;width:16px;height:16px;cursor:nwse-resize;z-index:6;touch-action:none;background:linear-gradient(135deg,transparent 0 50%,#f2a623 50% 60%,transparent 60% 70%,#f2a623 70% 80%,transparent 80%)}
+.rz{position:absolute;right:0;bottom:0;width:16px;height:16px;z-index:6;touch-action:none;background:linear-gradient(135deg,transparent 0 50%,#f2a623 50% 60%,transparent 60% 70%,#f2a623 70% 80%,transparent 80%)}
 .layer{display:block}
-button{font:inherit;cursor:pointer;color:#222}
+button{font:inherit;color:#222}
 /* name window */
 .name .body{padding:14px 14px 10px}
 .name input{display:block;width:100%;height:34px;border:2px solid #f2a623;border-radius:5px;font-size:18px;padding:0 8px;background:#fff;color:#000;outline:none;-webkit-user-select:text;user-select:text}
@@ -40,13 +49,23 @@ button{font:inherit;cursor:pointer;color:#222}
 .btn:hover{background:#ffe9b0}
 .btn:active{background:#f6c860}
 /* feed */
-.feed{display:block;height:100%;overflow-y:auto;padding:6px;background:#a9a9a9 repeating-linear-gradient(to bottom,#a0a0a0 0 2px,#b3b3b3 2px 4px)}
+.feed{display:block;height:100%;overflow:auto;padding:6px;background:#a9a9a9 repeating-linear-gradient(to bottom,#a0a0a0 0 2px,#b3b3b3 2px 4px)}
 .feed::-webkit-scrollbar{width:10px}
 .feed::-webkit-scrollbar-thumb{background:#f2a623;border-radius:5px}
+.mini{position:fixed;right:10px;top:12vh;width:300px;height:62vh;display:none;overflow-y:auto;padding:6px;pointer-events:none;background:rgba(20,18,30,.28);border:1px solid rgba(255,255,255,.35);border-radius:8px;scrollbar-width:none;-webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 12%)}
+.mini::-webkit-scrollbar{display:none}
+.mini>:first-child{margin-top:60vh}
+.mini .line{font-size:11px;line-height:15px;padding:1px 6px;margin-bottom:4px;background:rgba(5,5,5,.6);border-color:rgba(255,255,255,.4)}
+.mini .msg{width:auto;max-width:100%;margin-bottom:4px;background:rgba(255,255,255,.72);border-width:2px}
+.mini .msg img.draw{width:auto!important;height:auto!important;max-width:100%!important;max-height:150px!important;display:block;margin-top:14px}
+.mini .tab{font-size:11px;height:15px;line-height:13px;padding:0 6px 0 4px}
+.when{position:absolute;right:4px;top:2px;z-index:3;font-size:10px;line-height:12px;color:#666;background:rgba(255,255,255,.85);padding:0 4px;border-radius:4px;pointer-events:none;white-space:nowrap}
+.line .when{position:static;float:right;margin-left:8px;background:none;color:#aaa}
+.mini .when{font-size:9px}
 .line{display:block;margin:0 0 6px;padding:2px 8px;border-radius:6px;background:#050505;border:1px solid #cfcfcf;color:#fff;font-size:13px;line-height:18px;word-break:break-word}
 .line b{color:#e6e63a;font-weight:normal}
-.msg{display:block;position:relative;margin:0 0 6px;background:#fff repeating-linear-gradient(to bottom,transparent 0 calc(var(--k)*${LINE}px - 1px),#f6dcb4 calc(var(--k)*${LINE}px - 1px) calc(var(--k)*${LINE}px));border:2px solid var(--c);border-radius:7px;overflow:hidden}
-.msg img.draw{display:block;max-width:100%;height:auto;position:static}
+.msg{display:block;width:max-content;position:relative;margin:0 0 6px;background:#fff repeating-linear-gradient(to bottom,transparent 0 calc(var(--k)*${LINE}px - 1px),#f6dcb4 calc(var(--k)*${LINE}px - 1px) calc(var(--k)*${LINE}px));border:2px solid var(--c);border-radius:7px;overflow:hidden}
+.msg img.draw{display:block;max-width:none;position:static}
 .tab{position:absolute;left:-2px;top:-2px;display:block;padding:0 10px 0 6px;height:calc(var(--k)*13px);line-height:calc(var(--k)*13px - 2px);background:#fff;border:2px solid var(--c);border-radius:7px 0 12px 0;color:var(--c);font-size:calc(var(--k)*9px);white-space:nowrap;z-index:2;pointer-events:none}
 /* members */
 .who{display:block;padding:6px 8px;height:100%;overflow-y:auto}
@@ -55,21 +74,22 @@ button{font:inherit;cursor:pointer;color:#222}
 .who .me{font-weight:bold}
 /* composer */
 .compose .body{display:flex;padding:6px;gap:6px}
-.compose .tab.mine{pointer-events:auto;cursor:pointer}
+.compose .tab.mine{pointer-events:auto}
 .compose .tab.mine:hover{background:#fff3dc}
 .rename{position:absolute;left:0;top:0;z-index:4;height:calc(var(--k)*13px + 2px);width:calc(var(--k)*80px);border:2px solid #f2a623;border-radius:7px 0 12px 0;font-size:calc(var(--k)*9px);padding:0 6px;outline:none;background:#fff;color:#000;-webkit-user-select:text;user-select:text}
-.tools{display:grid;grid-template-columns:30px 30px;grid-auto-rows:28px;gap:4px;width:64px;flex:none;align-content:start}
-.tool{width:30px;height:28px;border:1px solid #aaa;border-radius:4px;background:#fff;font-size:15px;line-height:26px;text-align:center;padding:0}
+.tools{display:grid;grid-auto-flow:column;grid-template-rows:repeat(8,28px);grid-auto-columns:30px;gap:4px;height:100%;flex:none;align-content:start}   /* a short window: the icons go into more columns */
+.tool{display:flex;align-items:center;justify-content:center;width:30px;height:28px;flex:none;border:1px solid #aaa;border-radius:4px;background:#fff;font-size:15px;line-height:26px;text-align:center;padding:0}
+.tool svg{width:18px;height:18px;display:block}
+.tool.word{font-size:10px;font-weight:bold}
 .tool:hover{border-color:#f2a623}
 .tool.on{background:#f2a623;border-color:#b06a00;color:#fff}
 .tool .sw{display:inline-block;width:16px;height:16px;border:1px solid #333;vertical-align:middle}
 .sep{display:none}
 .paper{position:relative;flex:1;min-width:0;min-height:0;border:2px solid #f2a623;border-radius:7px;overflow:hidden;background:#fff repeating-linear-gradient(to bottom,transparent 0 calc(var(--k)*${LINE}px - 1px),#f6dcb4 calc(var(--k)*${LINE}px - 1px) calc(var(--k)*${LINE}px))}
 .paper canvas{position:absolute;left:0;top:0;display:block}
-.paper canvas.ink{touch-action:none;cursor:crosshair}
-.paper.text canvas.ink{cursor:text}
+.paper canvas.ink{touch-action:none}
 .side{display:flex;flex-direction:column;justify-content:space-between;gap:6px;flex:none;width:64px}
-.big{display:block;width:64px;flex:1;border:1px solid #9a9a9a;border-radius:6px;background:linear-gradient(#fdfdfd,#e0e0e0);font-size:12px;font-weight:bold;padding:0}
+.big{display:block;width:64px;flex:1;min-height:22px;border:1px solid #9a9a9a;border-radius:6px;background:linear-gradient(#fdfdfd,#e0e0e0);font-size:12px;font-weight:bold;padding:0}
 .big:hover{background:#ffe9b0}
 .big:active{background:#f6c860}
 .big.home{flex:none;height:34px;background:linear-gradient(#ffd9d9,#f2b0b0);border-color:#a05050}
@@ -77,28 +97,41 @@ button{font:inherit;cursor:pointer;color:#222}
 /* pop-ups (colour, size) */
 .pop{position:absolute;left:76px;top:6px;z-index:5;background:#fffdf6;border:2px solid #f2a623;border-radius:7px;padding:8px;box-shadow:0 6px 18px rgba(0,0,0,.3);display:block}
 .pop .swatches{display:grid;grid-template-columns:repeat(8,20px);gap:4px;margin-top:8px}
-.pop .swatches span{display:block;width:20px;height:20px;border:1px solid #444;cursor:pointer}
+.pop .swatches span{display:block;width:20px;height:20px;border:1px solid #444}
 .pop .swatches span.on{outline:2px solid #e0182d;outline-offset:1px}
 .pop .wheelrow{display:flex;gap:10px;align-items:stretch}
-.pop canvas.wheel{display:block;width:140px;height:140px;cursor:crosshair;touch-action:none;image-rendering:auto}
-.pop canvas.val{display:block;width:18px;height:140px;cursor:ns-resize;touch-action:none;border:1px solid #888;image-rendering:auto}
+.pop canvas.wheel{display:block;width:140px;height:140px;touch-action:none;image-rendering:auto}
+.pop canvas.val{display:block;width:18px;height:140px;touch-action:none;border:1px solid #888;image-rendering:auto}
 .pop .now{display:block;width:44px;height:44px;border:1px solid #333}
 .pop .hex{display:block;font-size:11px;margin-top:4px;font-family:monospace}
 .pop input[type=range]{width:180px;display:block}
-.pop canvas.demo{display:block;margin-top:8px;border:1px solid #ddd;background:#fff;width:180px;height:40px}
+.pop canvas.demo{display:block;margin-top:8px;border:1px solid #ddd;background:#fff;width:180px;height:70px}
+.pop .sizenum{display:inline-block;margin-left:6px;font-size:12px;font-weight:bold}
 .pop label{display:block;font-size:12px;margin-bottom:4px}
 .saved{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:6px;margin-top:6px}
 .savedwin .body{padding:8px;overflow-y:auto}
-.bar .x{margin-left:8px;width:18px;height:18px;line-height:15px;border:1px solid #6b4a00;border-radius:4px;background:#fff;color:#222;font-size:13px;font-weight:bold;text-align:center;padding:0;text-shadow:none;cursor:pointer}
+.bar .x{margin-left:8px;width:18px;height:18px;line-height:15px;border:1px solid #6b4a00;border-radius:4px;background:#fff;color:#222;font-size:13px;font-weight:bold;text-align:center;padding:0;text-shadow:none}
 .bar .x:hover{background:#ffd0d0}
-.namebtn{grid-column:1 / span 2;height:auto!important;min-height:28px;font-size:11px;line-height:13px;padding:3px 2px;word-break:break-all;color:var(--c);font-weight:bold}
-.saved div{position:relative;display:block;border:1px solid #bbb;border-radius:4px;background:#fff;cursor:pointer;height:70px;overflow:hidden}
+.big.namebtn{flex:none;height:26px;font-size:11px;color:#a01010;background:linear-gradient(#fff4f4,#f6dede);border-color:#b07070}
+.saved div{position:relative;display:block;border:1px solid #bbb;border-radius:4px;background:#fff;height:70px;overflow:hidden}
 .saved div:hover{border-color:#f2a623}
 .saved img{display:block;width:100%;height:100%;object-fit:contain;position:static;image-rendering:auto}
 .saved b{position:absolute;right:2px;top:2px;width:16px;height:16px;line-height:14px;text-align:center;background:#fff;border:1px solid #666;border-radius:3px;font-size:11px;font-weight:normal}
 .saved b:hover{background:#ffd0d0}
 .hint{display:block;font-size:11px;color:#777}
 `
+
+const ICON = {
+    pen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 20l1.2-4.6L16.5 4.1a2 2 0 0 1 2.8 0l.6.6a2 2 0 0 1 0 2.8L8.6 18.8z"/><path d="M14.5 6l3.5 3.5"/></svg>',
+    eraser: '<svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3.5 14.5l9-9a2 2 0 0 1 2.8 0l4.2 4.2a2 2 0 0 1 0 2.8L13 19H8z" fill="#f4a6b8"/><path d="M3.5 14.5L8 19h5l3.5-3.5-6.7-6.7z" fill="#fff"/><path d="M8 19h12" fill="none"/></svg>',
+    fill: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M10 3.5l8 8-6.5 6.5a2 2 0 0 1-2.8 0L3.5 12.8a2 2 0 0 1 0-2.8z" fill="#fff"/><path d="M4.2 11.5h13" /><path d="M5 12.3l4.7 4.7a1.4 1.4 0 0 0 2 0l5-5z" fill="var(--fill,#3a6fd8)" stroke="none"/><path d="M7.5 6L5 3.5"/><path d="M20 14.5c1.2 1.8 1.8 3 1.8 3.8a1.8 1.8 0 0 1-3.6 0c0-.8.6-2 1.8-3.8z" fill="var(--fill,#3a6fd8)"/></svg>',
+    size: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><path d="M3 12h18" stroke-width="2"/><circle cx="14" cy="12" r="3.6" fill="#fff" stroke-width="1.8"/><circle cx="4" cy="18.5" r="1" fill="currentColor" stroke="none"/><circle cx="19.5" cy="18.5" r="2.4" fill="currentColor" stroke="none"/></svg>',
+    // save = a picture with a green plus (add this drawing to your collection)
+    save: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="2.5" y="4" width="15" height="13" rx="1.5" fill="#fff"/><path d="M4.5 15l3.8-4.5 2.7 3 2-2.2 3 3.7" fill="#bfe3ff"/><circle cx="7" cy="8" r="1.3" fill="#ffd34d"/><circle cx="18" cy="17" r="5" fill="#2fa84f" stroke="#fff" stroke-width="1.2"/><path d="M18 14.3v5.4M15.3 17h5.4" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg>',
+    // load = a stack of your saved pictures (open your collection)
+    load: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="8" y="2.5" width="13" height="11" rx="1.5" fill="#e8e8e8"/><rect x="5" y="5.5" width="13" height="11" rx="1.5" fill="#f4f4f4"/><rect x="2" y="8.5" width="13" height="11" rx="1.5" fill="#fff"/><path d="M3.8 17.5l3.2-3.8 2.3 2.5 1.7-1.8 2.4 3.1" fill="#bfe3ff"/><circle cx="6" cy="12" r="1.2" fill="#ffd34d"/></svg>',
+}
+const icon = (name) => { const t = document.createElement('template'); t.innerHTML = ICON[name]; return t.content.firstChild }
 
 const h = (tag, cls, props = {}, kids = []) => {
     const node = document.createElement(tag)
@@ -125,7 +158,8 @@ function hexToHsv(hex) {
     return { h: ((hh / 6) + 1) % 1, s: max ? d / max : 0, v: max }
 }
 
-export function startPictoChat({ url, onHome, onPeer = () => {}, onPeerRename = () => {}, onPeersReset = () => {} } = {}) {
+export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename = () => {}, onPeersReset = () => {}, onSay = () => {} } = {}) {
+    // onSay(name, colour, drawing): somebody just sent a message (for the speech bubble over them on the grass)
     // onPeer(name, colour, [x, y, z, turn] or null): somebody is walking on the grass / stopped (see sendPos below)
     // ---------- the sealed box ----------
     const host = document.createElement('div')
@@ -139,6 +173,9 @@ export function startPictoChat({ url, onHome, onPeer = () => {}, onPeerRename = 
     // how big the drawings are shown (2 = each little pixel is 2x2 screen pixels)
     const k = Math.max(1, Math.min(2, (window.innerWidth - 150) / DRAW_W / 1.1))
     host.style.setProperty('--k', String(k))
+    // the same mouse pictures as the room page
+    host.style.setProperty('--cur-main', `url("${new URL('imges/mousemain.png', document.baseURI).href}"), auto`)
+    host.style.setProperty('--cur-click', `url("${new URL('imges/mouse1.png', document.baseURI).href}"), pointer`)
 
     // ---------- windows ----------
     const layer = h('div', 'layer')                 // every window sits in here (hiding it hides them all)
@@ -224,7 +261,7 @@ export function startPictoChat({ url, onHome, onPeer = () => {}, onPeerRename = 
         for (const id of Object.keys(windows)) closeWindow(id)
         const { body } = makeWindow('name', 'Enter your name', 'name', () => ({ x: Math.round(window.innerWidth / 2 - 150), y: Math.round(window.innerHeight * 0.3), w: 300 }))
         const input = h('input', '', { type: 'text', maxLength: MAX_NAME, placeholder: 'your name', spellcheck: false, autocomplete: 'off' })
-        try { input.value = prefill || localStorage.getItem('pc-name') || '' } catch (e) { input.value = prefill || '' }
+        try { input.value = prefill || localStorage.getItem(NAME_KEY) || '' } catch (e) { input.value = prefill || '' }
         const note = h('span', 'note' + (message ? ' err' : ''), { text: message || 'Up to 10 letters or numbers. Everybody sees this name, and it stays yours.' })
         const ok = h('button', 'btn', { text: 'OK', type: 'button' })
         body.append(input, note, h('div', 'row', {}, [ok]))
@@ -270,28 +307,35 @@ export function startPictoChat({ url, onHome, onPeer = () => {}, onPeerRename = 
             else showError(m.msg)
             return
         }
-        if (m.t === 'named') { try { localStorage.setItem('pc-name', m.name) } catch (e) {} ; return }
+        if (m.t === 'named') { try { localStorage.setItem(NAME_KEY, m.name) } catch (e) {} ; return }
         if (m.t === 'rooms' && !me) {   // one chat: go straight into the first room that has space
             triedRooms = Math.max(0, ROOMS.findIndex((id) => (m.rooms[id] || []).length < 16))
             send({ t: 'join', room: ROOMS[triedRooms] })
             return
         }
         if (m.t === 'joined') {
-            me = m.you; members = m.members; showChat(m.history)
+            me = m.you; members = m.members; mini.textContent = ''; showChat()
             for (const x of members) if (x.pos && x.name !== me.name) onPeer(x.name, colorOf(x.color), x.pos)
             return
         }
         if (!me) return
         if (m.t === 'enter') { members.push({ name: m.name, color: m.color }); drawWho(); addLine('Now entering ', m.name) }
         else if (m.t === 'exit') { members = members.filter((x) => x.name !== m.name); drawWho(); addLine('Now leaving ', m.name); onPeer(m.name, null, null) }
-        else if (m.t === 'msg') addToFeed(messageNode(m))
+        else if (m.t === 'msg') {
+            addToFeed(messageNode(m))
+            addToMini(messageNode(m, true))
+            if (!m.old && m.name !== me.name && m.img && SAFE_DRAWING.test(m.img)) {
+                const im = new Image()
+                im.onload = () => onSay(m.name, colorOf(m.color), cropDrawing(im) || m.img)
+                im.src = m.img
+            }
+        }
         else if (m.t === 'pos') onPeer(m.name, colorOf(m.color), m.p)
         else if (m.t === 'renamed') {
             me.name = m.name
             pendingName = m.name
-            try { localStorage.setItem('pc-name', m.name) } catch (e) {}
+            try { localStorage.setItem(NAME_KEY, m.name) } catch (e) {}
             if (myTab) { myTab.textContent = m.name; requestAnimationFrame(() => { tabWidth = Math.ceil((myTab.offsetWidth + 2) / k) }) }
-            if (nameBtn) nameBtn.textContent = m.name
             const from = m.from || renamingFrom
             for (const x of members) if (x.name === from) x.name = m.name
             if (from) addLine('', `"${from}" changed their name to "${m.name}"`)
@@ -311,7 +355,7 @@ export function startPictoChat({ url, onHome, onPeer = () => {}, onPeerRename = 
         const W = window.innerWidth
 
         // --- chat feed (right side) ---
-        const fw = makeWindow('feed', 'Chat', 'feedwin', () => ({ x: Math.max(10, W - 497), y: 96, w: Math.min(492, W - 20), h: 446 }), { resize: [220, 140] })
+        const fw = makeWindow('feed', 'Chat', 'feedwin', () => ({ x: 5, y: 4, w: Math.min(472, W - 160), h: 408 }), { resize: [220, 140] })
         feed = h('div', 'feed')
         fw.body.appendChild(feed)
         addLine('Now entering ', me.name + ' (you)')
@@ -319,32 +363,67 @@ export function startPictoChat({ url, onHome, onPeer = () => {}, onPeerRename = 
         feed.scrollTop = feed.scrollHeight
 
         // --- who's here (top right corner) ---
-        const ww = makeWindow('who', "Who's here", 'whowin', () => ({ x: Math.max(10, W - 162), y: 4, w: 158, h: 84 }), { resize: [110, 60] })
+        const ww = makeWindow('who', "Who's here", 'whowin', () => ({ x: Math.max(10, W - 145), y: 9, w: 138, h: Math.max(120, window.innerHeight - 61) }), { resize: [110, 60] })
         whoList = h('div', 'who')
         ww.body.appendChild(whoList)
         drawWho()
 
         // --- message (top left, 624 x 624; drag its corner to change the size of what you draw) ---
-        const cw = makeWindow('compose', 'Message', 'compose', () => ({ x: 8, y: 12, w: 624, h: 624 }), { resize: [380, 230], onResize: () => fitPaper() })
+        const cw = makeWindow('compose', 'Message', 'compose', () => ({ x: 6, y: 415, w: Math.min(469, W - 160), h: 262 }), { resize: [200, 150], onResize: () => fitPaper() })
         buildComposer(cw.win, cw.body)
     }
 
+    // "Dec 13, 7:09 AM" in the visitor's own time zone
+    const timeText = (at) => { const d = new Date(at || Date.now()); return d.toLocaleString([], { month: 'short', day: 'numeric', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric', hour: 'numeric', minute: '2-digit' }) }
     function addLine(label, name) {
         if (!feed) return
-        const line = h('div', 'line', {}, [h('b', '', { text: label }), document.createTextNode(name)])
-        addToFeed(line)
+        const when = timeText()
+        const make = () => h('div', 'line', {}, [h('span', 'when', { text: when }), h('b', '', { text: label }), document.createTextNode(name)])
+        addToFeed(make())
+        addToMini(make())
+    }
+    // the see-through live chat on the right (shown while walking): newest at the bottom, keeps the last 120
+    const mini = h('div', 'mini')
+    shadow.appendChild(mini)
+    function addToMini(node) {
+        mini.appendChild(node)
+        while (mini.children.length > 120) mini.firstChild.remove()
+        mini.scrollTop = mini.scrollHeight
     }
     function addToFeed(node) {
         const atEnd = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 40
         feed.appendChild(node)
         if (atEnd) feed.scrollTop = feed.scrollHeight
     }
-    function messageNode(m) {
+    // the same drawing without the empty space around it (for the compact feed and the speech bubbles)
+    function cropDrawing(img) {
+        try {
+            const w = img.naturalWidth, hh = img.naturalHeight
+            const c = document.createElement('canvas'); c.width = w; c.height = hh
+            const g = c.getContext('2d'); g.drawImage(img, 0, 0)
+            const d = g.getImageData(0, 0, w, hh).data
+            let x0 = w, y0 = hh, x1 = -1, y1 = -1
+            for (let y = 0; y < hh; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > 0) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y }
+            if (x1 < 0) return null
+            x0 = Math.max(0, x0 - 3); y0 = Math.max(0, y0 - 3); x1 = Math.min(w - 1, x1 + 3); y1 = Math.min(hh - 1, y1 + 3)
+            const out = document.createElement('canvas'); out.width = x1 - x0 + 1; out.height = y1 - y0 + 1
+            out.getContext('2d').drawImage(c, x0, y0, out.width, out.height, 0, 0, out.width, out.height)
+            return out.toDataURL('image/png')
+        } catch (e) { return null }
+    }
+    function messageNode(m, small) {
         const box = h('div', 'msg', { style: { '--c': colorOf(m.color) } })
-        box.appendChild(h('span', 'tab', { text: m.name }))
-        if (m.img) {
+        const tab = h('span', 'tab', { text: m.name })
+        const when = h('span', 'when', { text: timeText(m.at), title: new Date(m.at || Date.now()).toString() })
+        box.append(tab, when)
+        requestAnimationFrame(() => { when.style.left = tab.offsetWidth + 2 + 'px'; when.style.right = 'auto' })   // right after the name (a wide drawing could hide it on the right)
+        if (m.img && SAFE_DRAWING.test(m.img)) {
             const img = h('img', 'draw', { alt: m.text || 'drawing' })
-            img.addEventListener('load', () => { if (feed && feed.scrollHeight - feed.scrollTop - feed.clientHeight < 200) feed.scrollTop = feed.scrollHeight })
+            img.addEventListener('load', () => {
+                if (small) { if (!img.dataset.cropped) { img.dataset.cropped = '1'; const c = cropDrawing(img); if (c) { img.src = c; return } } mini.scrollTop = mini.scrollHeight; return }
+                img.style.width = img.naturalWidth * k + 'px'; img.style.height = img.naturalHeight * k + 'px'   // same size as it was drawn
+                if (feed && feed.scrollHeight - feed.scrollTop - feed.clientHeight < k * img.naturalHeight + 200) feed.scrollTop = feed.scrollHeight
+            })
             img.src = m.img
             box.appendChild(img)
         } else {
@@ -377,7 +456,7 @@ export function startPictoChat({ url, onHome, onPeer = () => {}, onPeerRename = 
     let focused = false      // keys go to the message only after you click in this window
     let tabWidth = 40
     let pw = DRAW_W, ph = DRAW_H      // size of the drawing (little pixels); follows the size of the Message window
-    let myTab = null, nameBtn = null, renamingFrom = null
+    let myTab = null, nameBtn = null, renamingFrom = null, toolsEl = null
 
     function buildComposer(win, body) {
         paper = h('div', 'paper')
@@ -395,27 +474,27 @@ export function startPictoChat({ url, onHome, onPeer = () => {}, onPeerRename = 
 
         // tools
         const tools = h('div', 'tools')
+        toolsEl = tools
         const tb = (label, title, fn) => { const b = h('button', 'tool', { type: 'button', title, text: label }); b.addEventListener('click', fn); tools.appendChild(b); return b }
-        const pen = tb('✎', 'pen', () => setMode('pen'))
+        const pen = tb('', 'pen', () => setMode('pen')); pen.appendChild(icon('pen'))
         const txt = tb('I', 'text: click anywhere in the box and type', () => setMode('text'))
         txt.style.fontFamily = 'Georgia,serif'; txt.style.fontWeight = 'bold'
-        const eraser = tb('⌫', 'eraser', () => setMode('eraser'))
+        const eraser = tb('', 'eraser', () => setMode('eraser')); eraser.appendChild(icon('eraser'))
         tools.appendChild(h('div', 'sep'))
-        const sizeBtn = tb('●', 'pen / text size', () => togglePop('size'))
+        const fillBtn = tb('', 'fill: click an area to pour colour into it', () => setMode('fill')); fillBtn.appendChild(icon('fill'))
+        const sizeBtn = tb('', 'pen / text size', () => togglePop('size')); sizeBtn.appendChild(icon('size'))
         const colorBtn = tb('', 'colour', () => togglePop('color'))
         const swatch = h('span', 'sw'); colorBtn.appendChild(swatch)
         tools.appendChild(h('div', 'sep'))
-        tb('✕', 'clear the message', clearAll)
-        tb('\uD83D\uDCBE', 'save this drawing for later', saveDrawing)
-        tb('\uD83D\uDCC2', 'your saved drawings', toggleSavedWindow)
-        nameBtn = tb(me.name, 'change your name', () => startRename())
-        nameBtn.classList.add('namebtn'); nameBtn.style.setProperty('--c', colorOf(me.color))
+        tb('clear', 'clear the message', clearAll).classList.add('word')
+        tb('', 'save this drawing (add it to your saved drawings)', saveDrawing).appendChild(icon('save'))
+        tb('', 'open your saved drawings', toggleSavedWindow).appendChild(icon('load'))
         function setMode(m) { tool.mode = m; if (m !== 'text') current = null; sync(); render() }
         function sync() {
-            pen.classList.toggle('on', tool.mode === 'pen'); txt.classList.toggle('on', tool.mode === 'text'); eraser.classList.toggle('on', tool.mode === 'eraser')
+            pen.classList.toggle('on', tool.mode === 'pen'); txt.classList.toggle('on', tool.mode === 'text'); eraser.classList.toggle('on', tool.mode === 'eraser'); fillBtn.classList.toggle('on', tool.mode === 'fill')
+            fillBtn.style.setProperty('--fill', tool.color)
             paper.classList.toggle('text', tool.mode === 'text')
             swatch.style.background = tool.color
-            sizeBtn.style.fontSize = (9 + Math.min(tool.size, 12)) + 'px'
         }
         sync()
 
@@ -425,7 +504,9 @@ export function startPictoChat({ url, onHome, onPeer = () => {}, onPeerRename = 
         const homeBtn = h('button', 'big home', { type: 'button', text: 'HOME', title: 'back to the room' })
         sendBtn.addEventListener('click', sendMessage)
         homeBtn.addEventListener('click', () => { if (onHome) onHome(); else location.href = '/' })
-        side.append(sendBtn, homeBtn)
+        nameBtn = h('button', 'big namebtn', { type: 'button', text: 'username', title: 'change your name' })
+        nameBtn.addEventListener('click', () => startRename())
+        side.append(sendBtn, homeBtn, nameBtn)
 
         body.append(tools, paper, side)
         errLine = h('span', 'err')
@@ -440,15 +521,20 @@ export function startPictoChat({ url, onHome, onPeer = () => {}, onPeerRename = 
             pop = h('div', 'pop'); pop.dataset.kind = kind
             if (kind === 'color') buildColorPicker(pop, sync)
             else {
-                const range = h('input', '', { type: 'range', min: '1', max: '14', value: String(tool.size) })
-                const demo = h('canvas', 'demo', { width: 180, height: 40 })
+                const range = h('input', '', { type: 'range', min: '1', max: '56', value: String(tool.size) })
+                const demo = h('canvas', 'demo', { width: 180, height: 70 })
                 const paint = () => {
-                    const g = demo.getContext('2d'); g.clearRect(0, 0, 180, 40)
-                    g.fillStyle = tool.color; stampLine(g, 14, 20, 90, 20, tool.size)
-                    g.font = fontFor(tool.size); g.textBaseline = 'middle'; g.fillText('Abc', 110, 21)
+                    // shown at the real size of the little pixels, shrunk to fit when it is very big
+                    const g = demo.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, 180, 70)
+                    const fit = Math.min(1, 60 / Math.max(tool.size, 8 + tool.size * 1.5))
+                    g.setTransform(fit, 0, 0, fit, 0, 35 * (1 - fit))
+                    g.fillStyle = tool.color; stampLine(g, 14, 35, 70 / fit, 35, tool.size)
+                    g.font = fontFor(tool.size); g.textBaseline = 'middle'; g.fillText('Abc', 80 / fit, 36)
+                    num.textContent = String(tool.size)
                 }
                 range.addEventListener('input', () => { tool.size = +range.value; sync(); paint(); if (current) { current.size = tool.size; render() } })
-                pop.append(h('label', '', { text: 'Pen and text size' }), range, demo)
+                const num = h('span', 'sizenum')
+                pop.append(h('label', '', {}, [document.createTextNode('Pen and text size'), num]), range, demo)
                 paint()
             }
             win.appendChild(pop)
@@ -524,6 +610,12 @@ export function startPictoChat({ url, onHome, onPeer = () => {}, onPeerRename = 
     // the drawing is as big as the paper in the window (in little pixels); what is drawn stays where it is when the size changes
     function fitPaper() {
         if (!paper || !ink) return
+        // as many icons in a column as fit the window's height; the rest go into the next column
+        if (toolsEl) {
+            const room = toolsEl.parentElement.clientHeight - 12
+            const rows = Math.max(1, Math.min(toolsEl.children.length, Math.floor((room + 4) / 32)))
+            toolsEl.style.gridTemplateRows = `repeat(${rows}, 28px)`
+        }
         const w = Math.max(40, Math.min(MAX_DRAW, Math.floor((paper.clientWidth) / k)))
         const hh = Math.max(LINE, Math.min(MAX_DRAW, Math.floor((paper.clientHeight) / k)))
         if (w !== pw || hh !== ph) {
@@ -553,16 +645,65 @@ export function startPictoChat({ url, onHome, onPeer = () => {}, onPeerRename = 
     const fontFor = (size) => Math.round(8 + size * 1.5) + 'px "Trebuchet MS", Verdana, Arial, sans-serif'
 
     function saveUndo() { undo.push({ ink: inkCtx.getImageData(0, 0, pw, ph), texts: JSON.parse(JSON.stringify(texts)) }); if (undo.length > 30) undo.shift() }
+    // which piece of typed text is under p (the last one drawn wins), or null
+    function textAt(p) {
+        for (let i = texts.length - 1; i >= 0; i--) {
+            const t = texts[i]
+            wordsCtx.font = fontFor(t.size)
+            const lh = 8 + t.size * 1.5 + 2
+            const lines = t.text.split('\n')
+            const w = Math.max(6, ...lines.map((ln) => wordsCtx.measureText(ln).width))
+            if (p[0] >= t.x - 3 && p[0] <= t.x + w + 3 && p[1] >= t.y - lh + 1 && p[1] <= t.y + (lines.length - 1) * lh + 4) return t
+        }
+        return null
+    }
+
+    // paint bucket: fills the area of one colour you click on (stops at lines of another colour)
+    function floodFill(x0, y0, hex) {
+        x0 = Math.floor(x0); y0 = Math.floor(y0)
+        if (x0 < 0 || y0 < 0 || x0 >= pw || y0 >= ph) return
+        const img = inkCtx.getImageData(0, 0, pw, ph), d = img.data
+        const n = parseInt(hex.slice(1), 16), fr = n >> 16 & 255, fg = n >> 8 & 255, fb = n & 255
+        const k0 = (y0 * pw + x0) * 4
+        const tr = d[k0], tg = d[k0 + 1], tb = d[k0 + 2], ta = d[k0 + 3]
+        if (ta === 255 && tr === fr && tg === fg && tb === fb) return
+        const same = (k) => Math.abs(d[k + 3] - ta) < 40 && (ta < 40 || (Math.abs(d[k] - tr) < 40 && Math.abs(d[k + 1] - tg) < 40 && Math.abs(d[k + 2] - tb) < 40))
+        const seen = new Uint8Array(pw * ph)
+        const stack = [[x0, y0]]
+        while (stack.length) {
+            let [x, y] = stack.pop()
+            while (x > 0 && !seen[y * pw + x - 1] && same((y * pw + x - 1) * 4)) x--
+            let up = false, down = false
+            for (; x < pw; x++) {
+                const i = y * pw + x, k = i * 4
+                if (seen[i] || !same(k)) break
+                seen[i] = 1
+                d[k] = fr; d[k + 1] = fg; d[k + 2] = fb; d[k + 3] = 255
+                if (y > 0) { const u = (y - 1) * pw + x; if (!seen[u] && same(u * 4)) { if (!up) { stack.push([x, y - 1]); up = true } } else up = false }
+                if (y < ph - 1) { const v = (y + 1) * pw + x; if (!seen[v] && same(v * 4)) { if (!down) { stack.push([x, y + 1]); down = true } } else down = false }
+            }
+        }
+        inkCtx.putImageData(img, 0, 0)
+    }
+
     function wireInk() {
         let down = false, last = null
+        let drag = null            // moving a piece of text: { t, dx, dy, moved }
+        let holdTimer = null       // pen / eraser: holding still on a piece of text picks it up
         const point = (e) => { const r = ink.getBoundingClientRect(); return [(e.clientX - r.left) * pw / r.width, (e.clientY - r.top) * ph / r.height] }
+        const size = () => (tool.mode === 'eraser' ? tool.size * 2 + 2 : tool.size)
+        const pickUp = (t, p) => { drag = { t, dx: t.x - p[0], dy: t.y - p[1], moved: false }; paper.style.setProperty('--grab', '1') }
+
         ink.addEventListener('pointerdown', (e) => {
             if (e.button !== 0 && e.pointerType === 'mouse') return
             e.preventDefault()
+            ink.setPointerCapture(e.pointerId)
             const p = point(e)
+            const hit = textAt(p)
             if (tool.mode === 'text') {
-                // a new piece of text starts where you clicked (on the line you clicked)
                 saveUndo()
+                if (hit) { pickUp(hit, p); return }       // press on text: drag it (or, without moving, carry on typing in it)
+                // a new piece of text starts where you clicked
                 const fontPx = 8 + tool.size * 1.5
                 current = { x: Math.max(1, p[0]), y: Math.max(fontPx, Math.min(ph - 2, p[1] + fontPx * 0.35)), color: tool.color, size: tool.size, text: '' }
                 texts.push(current)
@@ -570,22 +711,49 @@ export function startPictoChat({ url, onHome, onPeer = () => {}, onPeerRename = 
                 render()
                 return
             }
-            ink.setPointerCapture(e.pointerId)
+            if (tool.mode === 'fill') { saveUndo(); floodFill(p[0], p[1], tool.color); return }
             saveUndo()
             down = true; last = p
             inkCtx.globalCompositeOperation = tool.mode === 'eraser' ? 'destination-out' : 'source-over'
             inkCtx.fillStyle = tool.color
-            stamp(inkCtx, p[0], p[1], tool.mode === 'eraser' ? tool.size * 2 + 2 : tool.size)
+            stamp(inkCtx, p[0], p[1], size())
             if (tool.mode === 'eraser') eraseText(p)
+            // holding still on some text for a moment picks it up instead (the dot just made is taken back)
+            if (hit) holdTimer = setTimeout(() => {
+                holdTimer = null
+                if (!down) return
+                const u = undo.pop(); if (u) { inkCtx.globalCompositeOperation = 'source-over'; inkCtx.putImageData(u.ink, 0, 0); texts = u.texts }
+                down = false
+                saveUndo()
+                const again = textAt(last)
+                if (again) pickUp(again, last)
+                render()
+            }, 350)
         })
         ink.addEventListener('pointermove', (e) => {
-            if (!down) return
             const p = point(e)
-            stampLine(inkCtx, last[0], last[1], p[0], p[1], tool.mode === 'eraser' ? tool.size * 2 + 2 : tool.size)
+            if (drag) {
+                drag.t.x = Math.round(p[0] + drag.dx); drag.t.y = Math.round(p[1] + drag.dy)
+                drag.moved = true
+                render()
+                return
+            }
+            if (!down) return
+            if (holdTimer && Math.hypot(p[0] - last[0], p[1] - last[1]) > 2) { clearTimeout(holdTimer); holdTimer = null }
+            stampLine(inkCtx, last[0], last[1], p[0], p[1], size())
             if (tool.mode === 'eraser') eraseText(p)
             last = p
         })
-        const up = () => { down = false; inkCtx.globalCompositeOperation = 'source-over' }
+        const up = () => {
+            clearTimeout(holdTimer); holdTimer = null
+            if (drag) {
+                if (!drag.moved && tool.mode === 'text') { current = drag.t; caretOn = true; undo.pop() }   // just a click: type more in it
+                drag = null
+                paper.style.removeProperty('--grab')
+                render()
+            }
+            down = false; inkCtx.globalCompositeOperation = 'source-over'
+        }
         ink.addEventListener('pointerup', up)
         ink.addEventListener('pointercancel', up)
     }
@@ -666,10 +834,8 @@ export function startPictoChat({ url, onHome, onPeer = () => {}, onPeerRename = 
         let lowest = -1
         for (let y = ph - 1; y >= 0 && lowest < 0; y--) for (let x = 0; x < pw; x++) if (px[(y * pw + x) * 4 + 3] > 0) { lowest = y; break }
         if (lowest < 0) return null                                    // nothing written or drawn
-        const lines = Math.max(1, Math.ceil((lowest + 2) / LINE))
-        const trimmed = document.createElement('canvas'); trimmed.width = pw; trimmed.height = Math.min(ph, lines * LINE)
-        trimmed.getContext('2d').drawImage(out, 0, 0)
-        return { url: trimmed.toDataURL('image/png'), text: texts.map((t) => t.text).join(' ').replace(/\s+/g, ' ').trim() }
+        // the whole box goes, so it looks in the chat exactly as big as your Message window's drawing area
+        return { url: out.toDataURL('image/png'), text: texts.map((t) => t.text).join(' ').replace(/\s+/g, ' ').trim() }
     }
     function sendMessage() {
         if (!me || !inkCtx) return
@@ -690,7 +856,7 @@ export function startPictoChat({ url, onHome, onPeer = () => {}, onPeerRename = 
         const list = loadSaved()
         list.unshift({ img: b.url, at: Date.now() })
         while (list.length > MAX_SAVED) list.pop()
-        if (storeSaved(list)) showError('Saved! Open 📂 to use it again.', true); fillSavedWindow()
+        if (storeSaved(list)) showError('Saved! Open your saved drawings to use it again.', true); fillSavedWindow()
     }
     function pasteDrawing(url, thenSend) {
         const im = new Image()
@@ -716,7 +882,7 @@ export function startPictoChat({ url, onHome, onPeer = () => {}, onPeerRename = 
         const body = win.querySelector('.body')
         body.textContent = ''
         const list = loadSaved()
-        body.appendChild(h('span', 'hint', { text: list.length ? 'Click: put it in your message.  Double-click: send it straight away.' : 'Nothing saved yet: draw something and press 💾.' }))
+        body.appendChild(h('span', 'hint', { text: list.length ? 'Click: put it in your message.  Double-click: send it straight away.' : 'Nothing saved yet: draw something and press the save button.' }))
         const grid = h('div', 'saved')
         list.forEach((item) => {
             const del = h('b', '', { text: '×', title: 'delete' })
@@ -788,6 +954,8 @@ export function startPictoChat({ url, onHome, onPeer = () => {}, onPeerRename = 
     // hide / show every window (walking around with the glasshead cheat hides them)
     function setHidden(hidden) {
         layer.style.display = hidden ? 'none' : 'block'
+        mini.style.display = hidden && me ? 'block' : 'none'      // walking: the see-through live chat instead
+        if (hidden) mini.scrollTop = mini.scrollHeight
         if (hidden) focused = false
     }
 

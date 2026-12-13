@@ -6,6 +6,7 @@
 //    startWalk()    walk around on the grass (the "glasshead" cheat). Esc goes back to the fixed view
 //    stopWalk()
 //    setPeer(name, colour, [x, y, z, turn] | null)   show / move / remove another person walking here (from the chat server)
+//    say(name, colour, drawing)   a speech bubble with that drawing over that person for a few seconds
 //    onLocalPos     set this to a function: it gets your own [x, y, z, turn] a few times a second while you walk, and null when you stop
 //
 //  What makes it dreamy:
@@ -17,19 +18,22 @@
 // =====================================================================
 import * as THREE from 'https://unpkg.com/three@0.127.0/build/three.module.js'
 import { EffectComposer } from 'https://unpkg.com/three@0.127.0/examples/jsm/postprocessing/EffectComposer.js'
-import { RenderPass } from 'https://unpkg.com/three@0.127.0/examples/jsm/postprocessing/RenderPass.js'
+import { Pass } from 'https://unpkg.com/three@0.127.0/examples/jsm/postprocessing/Pass.js'
 import { ShaderPass } from 'https://unpkg.com/three@0.127.0/examples/jsm/postprocessing/ShaderPass.js'
 import { UnrealBloomPass } from 'https://unpkg.com/three@0.127.0/examples/jsm/postprocessing/UnrealBloomPass.js'
-import { AfterimagePass } from 'https://unpkg.com/three@0.127.0/examples/jsm/postprocessing/AfterimagePass.js'
 
 export const DREAM = {
     skySpin: 0.006,          // radians per second the sky turns (0.006 = one turn in about 17 minutes)
-    streaks: 0.86,           // motion streaks: how long the trail of each frame lasts (0 = none, 0.95 = very long)
-    walkStreaks: 0.5,        // ... while you walk around (the view moves a lot, so less)
+    // motion smear: how much of the last frame stays (0 = none, 0.95 = very long trails), close by and far away.
+    // In between it changes smoothly with distance (smearFrom .. smearTo, in room units); the sky counts as far away.
+    smearNear: 0.25, smearFar: 0.88,
+    walkSmearNear: 0.03, walkSmearFar: 0.8,   // ... while you walk around (close things stay sharp so you can see where you go)
+    smearFrom: 5, smearTo: 55,
+    farBlur: 2.5,            // far away things are this many pixels soft
     glow: 0.8,              // glow around bright things (clouds, water highlights)
     glowSize: 0.85,
     glowFrom: 0.5,          // how bright something must be to glow (0-1)
-    haze: { color: 0xe4e2ff, near: 3, far: 38 },   // soft lilac haze over the distance
+    haze: { color: 0xe4e2ff, near: 10, far: 150 },  // soft lilac haze over the distance (the buildings are 40-60 away)
     tint: 0.75,              // how strong the dreamy colour grading is (0 = normal colours)
     vignette: 0.35,          // dark-soft edges
     drift: 0.025,            // how much the still camera floats (room units)
@@ -46,6 +50,8 @@ export const WALK = {
     radius: 0.25,
     look: 0.0022,            // mouse sensitivity
     cell: 0.05,              // walk map resolution
+    maxSlope: 0.55,          // steeper than this is a hill at the back: not walkable
+    maxHeight: 0.45,         // ... and so is anything raised this much above the field
 }
 
 // ---------- shader pieces ----------
@@ -141,6 +147,64 @@ const DreamShader = {
         }`,
 }
 
+// motion smear that gets stronger with distance: near things stay crisp, far things (and the sky) trail and soften.
+// It draws the scene itself (with its depth), then blends each pixel with the last frame by an amount set by how far away it is.
+function SmearPass(scene, camera) {
+    Pass.call(this)
+    this.scene = scene; this.camera = camera
+    const rt = () => new THREE.WebGLRenderTarget(1, 1, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, format: THREE.RGBAFormat })
+    this.sceneRT = rt()
+    this.sceneRT.depthTexture = new THREE.DepthTexture(1, 1)
+    this.comp = rt(); this.old = rt()
+    this.uniforms = {
+        tScene: { value: null }, tDepth: { value: null }, tOld: { value: null },
+        near: { value: camera.near }, far: { value: camera.far },
+        dampNear: { value: 0.2 }, dampFar: { value: 0.85 }, from: { value: 6 }, to: { value: 60 },
+        blur: { value: 2.5 }, texel: { value: new THREE.Vector2(1, 1) },
+    }
+    this.quad = new Pass.FullScreenQuad(new THREE.ShaderMaterial({
+        uniforms: this.uniforms,
+        vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        fragmentShader: `
+            uniform sampler2D tScene, tDepth, tOld; uniform float near, far, dampNear, dampFar, from, to, blur; uniform vec2 texel;
+            varying vec2 vUv;
+            float distanceAt(vec2 uv) { float z = texture2D(tDepth, uv).x * 2.0 - 1.0; return 2.0 * near * far / (far + near - z * (far - near)); }
+            void main() {
+                float f = smoothstep(from, to, distanceAt(vUv));          // 0 = close, 1 = far away / sky
+                vec4 c = texture2D(tScene, vUv);
+                if (f > 0.01) {                                           // far away is a little soft too
+                    vec2 o = texel * blur * f;
+                    c = c * 0.4 + 0.15 * (texture2D(tScene, vUv + vec2(o.x, 0.0)) + texture2D(tScene, vUv - vec2(o.x, 0.0))
+                                        + texture2D(tScene, vUv + vec2(0.0, o.y)) + texture2D(tScene, vUv - vec2(0.0, o.y)));
+                }
+                gl_FragColor = mix(c, texture2D(tOld, vUv), mix(dampNear, dampFar, f));
+            }`,
+        depthTest: false, depthWrite: false,
+    }))
+    this.copy = new Pass.FullScreenQuad(new THREE.MeshBasicMaterial())
+}
+SmearPass.prototype = Object.assign(Object.create(Pass.prototype), {
+    constructor: SmearPass,
+    render(renderer, writeBuffer) {
+        renderer.setRenderTarget(this.sceneRT)
+        renderer.clear()
+        renderer.render(this.scene, this.camera)
+        const u = this.uniforms
+        u.tScene.value = this.sceneRT.texture; u.tDepth.value = this.sceneRT.depthTexture; u.tOld.value = this.old.texture
+        u.near.value = this.camera.near; u.far.value = this.camera.far
+        renderer.setRenderTarget(this.comp)
+        this.quad.render(renderer)
+        this.copy.material.map = this.comp.texture
+        renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer)
+        this.copy.render(renderer)
+        const t = this.old; this.old = this.comp; this.comp = t
+    },
+    setSize(w, h) {
+        for (const r of [this.sceneRT, this.comp, this.old]) r.setSize(w, h)
+        this.uniforms.texel.value.set(1 / w, 1 / h)
+    },
+})
+
 // ---------- a map of where you can stand ----------
 // height of the grass at every little square, and which squares are blocked (walls, buildings, the edge of the world)
 function buildWalkMap(ground, solids) {
@@ -199,6 +263,13 @@ function buildWalkMap(ground, solids) {
         })
     })
     for (let k = 0; k < height.length; k++) if (Number.isNaN(height[k])) blocked[k] = 1   // off the edge of the grass
+    // the hills at the back are scenery: you walk on the field, not up them (steep, or raised above the field)
+    for (let iz = 1; iz < nz - 1; iz++) for (let ix = 1; ix < nx - 1; ix++) {
+        const k = iz * nx + ix, hk = height[k]
+        if (Number.isNaN(hk)) continue
+        const sx = (height[k + 1] - height[k - 1]) / (2 * cell), sz = (height[k + nx] - height[k - nx]) / (2 * cell)
+        if (hk > WALK.maxHeight || Math.hypot(sx, sz) > WALK.maxSlope) blocked[k] = 1
+    }
 
     const at = (x, z) => {
         const fx = (x - box.min.x) / cell, fz = (z - box.min.z) / cell
@@ -277,9 +348,8 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
 
     // post effects: streaks -> glow -> dream colours
     const composer = new EffectComposer(renderer)
-    composer.addPass(new RenderPass(scene, camera))
-    const streaks = new AfterimagePass(DREAM.streaks)
-    composer.addPass(streaks)
+    const smear = new SmearPass(scene, camera)
+    composer.addPass(smear)
     const size = renderer.getSize(new THREE.Vector2())
     const bloom = new UnrealBloomPass(size, DREAM.glow, DREAM.glowSize, DREAM.glowFrom)
     composer.addPass(bloom)
@@ -323,7 +393,7 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
     }
     function setPeer(name, colour, p) {
         let peer = peers.get(name)
-        if (!p) { if (peer) { scene.remove(peer.group); peers.delete(name) } return }
+        if (!p) { if (peer) { dropBubble(peer); scene.remove(peer.group); peers.delete(name) } return }
         if (!peer) { peer = makePeer(name, colour || '#f08a00'); peers.set(name, peer) }
         peer.target.set(p[0], p[1], p[2]); peer.targetYaw = p[3]
         if (peer.fresh) { peer.group.position.copy(peer.target); peer.yaw = p[3]; peer.fresh = false }
@@ -349,6 +419,80 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
             peer.group.children[0].position.y = 0.55 + Math.abs(Math.sin(time * 9)) * Math.min(0.06, speed * 0.02)   // a little bounce while walking
         }
     }
+    // ---------- speech bubbles over people (their drawing, with a tail that always points at them) ----------
+    const BUBBLE = { seconds: 7, maxWidth: 220, gap: 26 }
+    const bubbleLayer = document.createElement('div')
+    bubbleLayer.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;pointer-events:none;z-index:2147481000;overflow:hidden'
+    const tails = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    tails.setAttribute('style', 'position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible')
+    bubbleLayer.appendChild(tails)
+    document.body.appendChild(bubbleLayer)
+    const SAFE_DRAWING = /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/
+    function say(name, colour, drawing) {
+        const peer = peers.get(name)
+        if (!peer || !SAFE_DRAWING.test(drawing)) return
+        if (!peer.bubble) {
+            const el = document.createElement('div')
+            el.style.cssText = `position:absolute;left:0;top:0;padding:4px;background:#fff;border:2px solid ${peer.colour};border-radius:10px;box-shadow:0 4px 12px rgba(0,0,0,.35);transform-origin:50% 100%;transition:opacity .35s;opacity:0`
+            const img = document.createElement('img')
+            img.style.cssText = 'display:block;image-rendering:pixelated;position:static;margin:0;width:auto;height:auto'
+            el.appendChild(img)
+            const tail = document.createElementNS('http://www.w3.org/2000/svg', 'polygon')
+            tail.setAttribute('fill', '#fff'); tail.setAttribute('stroke', peer.colour); tail.setAttribute('stroke-width', '2'); tail.setAttribute('stroke-linejoin', 'round')
+            bubbleLayer.appendChild(el); tails.appendChild(tail)
+            peer.bubble = { el, img, tail }
+        }
+        const b = peer.bubble
+        b.img.onload = () => {
+            const s = Math.min(1, BUBBLE.maxWidth / b.img.naturalWidth)
+            b.img.style.width = Math.round(b.img.naturalWidth * s) + 'px'
+            b.img.style.height = Math.round(b.img.naturalHeight * s) + 'px'
+        }
+        b.img.src = drawing
+        b.until = performance.now() + BUBBLE.seconds * 1000
+        requestAnimationFrame(() => { b.el.style.opacity = '1' })
+    }
+    function dropBubble(peer) {
+        if (!peer.bubble) return
+        peer.bubble.el.remove(); peer.bubble.tail.remove(); peer.bubble = null
+    }
+    const headPoint = new THREE.Vector3()
+    function placeBubbles() {
+        const W = window.innerWidth, H = window.innerHeight, now = performance.now()
+        for (const peer of peers.values()) {
+            const b = peer.bubble
+            if (!b) continue
+            if (now > b.until) {                                   // fade, then go
+                b.el.style.opacity = '0'; b.tail.style.opacity = '0'
+                if (now > b.until + 400) dropBubble(peer)
+                continue
+            }
+            headPoint.copy(peer.group.position).y += 2.15             // just above the name
+            const dist = headPoint.distanceTo(camera.position)
+            headPoint.project(camera)
+            const visible = headPoint.z < 1 && dist < 60
+            b.el.style.display = visible ? 'block' : 'none'
+            b.tail.style.display = visible ? '' : 'none'
+            if (!visible) continue
+            const tx = (headPoint.x + 1) / 2 * W, ty = (1 - headPoint.y) / 2 * H
+            const s = THREE.MathUtils.clamp(4 / dist, 0.45, 1)       // further away = a smaller bubble
+            const w = b.el.offsetWidth * s, h = b.el.offsetHeight * s
+            let left = tx - w / 2, top = ty - h - BUBBLE.gap * s
+            left = THREE.MathUtils.clamp(left, 8, W - w - 8)
+            top = THREE.MathUtils.clamp(top, 8, H - h - 8)
+            b.el.style.transform = `translate(${left}px, ${top}px) scale(${s})`
+            b.el.style.transformOrigin = '0 0'
+            // the tail: from the bubble's nearest edge to the person (it swings round when the bubble is pushed to the side)
+            const below = ty > top + h / 2
+            const edgeY = below ? top + h - 1 : top + 1
+            const half = Math.min(9 * s + 3, w / 4)
+            const bx = THREE.MathUtils.clamp(tx, left + half + 8, left + w - half - 8)
+            const tipX = tx, tipY = below ? Math.max(ty - 4, edgeY + 4) : Math.min(ty + 4, edgeY - 4)
+            b.tail.setAttribute('points', `${bx - half},${edgeY} ${bx + half},${edgeY} ${tipX},${tipY}`)
+            b.tail.style.opacity = b.el.style.opacity
+        }
+    }
+
     // your own position for the others (a few times a second, only while you walk)
     let lastSent = 0, lastSentPos = null
     function shareMyPosition(force) {
@@ -520,13 +664,18 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
                 camera.quaternion.copy(objTmp.quaternion)
             }
         }
-        streaks.uniforms.damp.value = walk.on && !walk.paused ? DREAM.walkStreaks : DREAM.streaks
+        const walking = walk.on && !walk.paused
+        smear.uniforms.dampNear.value = walking ? DREAM.walkSmearNear : DREAM.smearNear
+        smear.uniforms.dampFar.value = walking ? DREAM.walkSmearFar : DREAM.smearFar
+        smear.uniforms.from.value = DREAM.smearFrom; smear.uniforms.to.value = DREAM.smearTo; smear.uniforms.blur.value = DREAM.farBlur
         bloom.strength = DREAM.glow; bloom.radius = DREAM.glowSize; bloom.threshold = DREAM.glowFrom
         dream.uniforms.uTint.value = DREAM.tint; dream.uniforms.uVignette.value = DREAM.vignette; dream.uniforms.uTime.value = time
         uniforms.uSway.value = DREAM.grassSway; uniforms.uWaterSpeed.value = DREAM.waterSpeed
         composer.render(dt)
+        placeBubbles()
     }
 
+    api.say = say
     api.setPeer = setPeer; api.renamePeer = renamePeer; api.clearPeers = clearPeers
     api.update = update; api.startWalk = startWalk; api.stopWalk = stopWalk; api.scene = scene; api.camera = camera; api.walkMap = walkMap; api._walk = walk
     Object.defineProperty(api, 'walking', { get: () => walk.on })
