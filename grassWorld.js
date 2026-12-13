@@ -25,6 +25,7 @@ import { Pass } from 'https://unpkg.com/three@0.127.0/examples/jsm/postprocessin
 import { ShaderPass } from 'https://unpkg.com/three@0.127.0/examples/jsm/postprocessing/ShaderPass.js'
 import { UnrealBloomPass } from 'https://unpkg.com/three@0.127.0/examples/jsm/postprocessing/UnrealBloomPass.js'
 import { buildCharacter } from './character3d.js'
+import { addDoorSign } from './doorSign.js'
 
 export const DREAM = {
     skySpin: 0.006,          // radians per second the sky turns (0.006 = one turn in about 17 minutes)
@@ -358,7 +359,7 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
         o.material = Array.isArray(o.material) ? o.material.map(flat) : flat(o.material)
         if (o.name === 'grassmesh') { ground = o; swayGrass(o.material, uniforms) }
         else if (o.name === 'water') { water = o; rippleWater(o.material, uniforms) }
-        else if (/^(wall|buildings|Door)/.test(o.name)) solids.push(o)
+        else if (/^(wall|buildings|Door|fen[cs]e)/i.test(o.name)) solids.push(o)   // (the fence is spelled "fense" in the model)
     })
     scene.add(gltf.scene)
     scene.updateMatrixWorld(true)
@@ -393,15 +394,33 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
     const headGeo = new THREE.SphereGeometry(0.22, 24, 16)
     const eyeGeo = new THREE.SphereGeometry(0.035, 10, 8)
     const eyeMat = new THREE.MeshBasicMaterial({ color: 0x111111 })
-    function nameLabel(name, colour) {
+    // the name over somebody: in their chat colour (the admin's in rainbow colours), with a crossed-out speaker when muted
+    const peerFlags = new Map()                  // name -> { admin, mute }
+    function nameLabel(name, colour, flags = peerFlags.get(name) || {}) {
         const c = document.createElement('canvas'); c.width = 512; c.height = 96
         const g = c.getContext('2d')
+        const icon = flags.mute ? 64 : 0          // room on the left for the mute sign
         let px = 56
         g.font = `bold ${px}px Arial, Helvetica, sans-serif`
-        while (px > 22 && g.measureText(name).width > 480) { px -= 2; g.font = `bold ${px}px Arial, Helvetica, sans-serif` }   // long names get a smaller letter
+        while (px > 22 && g.measureText(name).width > 480 - icon) { px -= 2; g.font = `bold ${px}px Arial, Helvetica, sans-serif` }   // long names get a smaller letter
         g.textAlign = 'center'; g.textBaseline = 'middle'
-        g.lineWidth = 12; g.strokeStyle = 'rgba(0,0,0,0.85)'; g.strokeText(name, 256, 50)
-        g.fillStyle = colour; g.fillText(name, 256, 50)
+        const tw = g.measureText(name).width, cx = 256 + icon / 2
+        g.lineWidth = 12; g.strokeStyle = 'rgba(0,0,0,0.85)'; g.strokeText(name, cx, 50)
+        if (flags.admin) {
+            const grad = g.createLinearGradient(cx - tw / 2, 0, cx + tw / 2, 0)
+            ;['#ff2d6f', '#ffb300', '#29d17a', '#2b9bff', '#b24dff'].forEach((col, i, all) => grad.addColorStop(i / (all.length - 1), col))
+            g.fillStyle = grad
+        } else g.fillStyle = colour
+        g.fillText(name, cx, 50)
+        if (icon) {                               // a speaker with a red line through it, just left of the name
+            const x = cx - tw / 2 - 58, y = 50
+            g.save(); g.lineJoin = 'round'; g.lineCap = 'round'
+            const speaker = () => { g.beginPath(); g.moveTo(x, y - 9); g.lineTo(x + 10, y - 9); g.lineTo(x + 24, y - 21); g.lineTo(x + 24, y + 21); g.lineTo(x + 10, y + 9); g.lineTo(x, y + 9); g.closePath() }
+            speaker(); g.lineWidth = 10; g.strokeStyle = 'rgba(0,0,0,0.85)'; g.stroke(); g.fillStyle = '#ffffff'; g.fill()
+            g.beginPath(); g.moveTo(x + 32, y - 13); g.lineTo(x + 50, y + 13); g.moveTo(x + 50, y - 13); g.lineTo(x + 32, y + 13)
+            g.lineWidth = 13; g.strokeStyle = 'rgba(0,0,0,0.85)'; g.stroke(); g.lineWidth = 7; g.strokeStyle = '#ff2030'; g.stroke()
+            g.restore()
+        }
         const tex = new THREE.CanvasTexture(c); tex.encoding = THREE.sRGBEncoding
         const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, fog: false, transparent: true }))
         sprite.scale.set(1.6, 0.3, 1); sprite.position.y = 1.95; sprite.renderOrder = 999
@@ -446,9 +465,20 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
         const peer = peers.get(from)
         if (!peer) return
         peers.delete(from)
-        peer.group.remove(peer.label); peer.label = nameLabel(to, peer.colour); peer.group.add(peer.label)
+        if (peerFlags.has(from)) { peerFlags.set(to, peerFlags.get(from)); peerFlags.delete(from) }
+        const y = peer.label.position.y
+        peer.group.remove(peer.label); peer.label = nameLabel(to, peer.colour); peer.label.position.y = y; peer.group.add(peer.label)
         peers.set(to, peer)
         if (peerSkins.has(from)) { peerSkins.set(to, peerSkins.get(from)); peerSkins.delete(from) }
+    }
+    function setPeerFlags(name, flags) {
+        const before = peerFlags.get(name) || {}
+        const now = { admin: !!flags.admin, mute: flags.mute || 0 }
+        peerFlags.set(name, now)
+        const peer = peers.get(name)
+        if (!peer || (!!before.admin === now.admin && !!before.mute === !!now.mute)) return
+        const y = peer.label.position.y
+        peer.group.remove(peer.label); peer.label = nameLabel(name, peer.colour); peer.label.position.y = y; peer.group.add(peer.label)
     }
     function clearPeers() { for (const name of [...peers.keys()]) setPeer(name, null, null) }
     function movePeers(dt) {
@@ -627,7 +657,7 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
 
     // ---------- walking (the glasshead cheat) ----------
     const ui = (hidden) => { if (api.onUi) api.onUi(hidden) }
-    const walk = { third: false, orbiting: false, orbitYaw: 0, orbitPitch: 0, view: 0, on: false, yaw: 0, pitch: 0, pos: new THREE.Vector3(), vy: 0, vx: 0, vz: 0, onGround: true, keys: new Set(), back: 0, eye: WALK.eye }
+    const walk = { front: false, frontK: 0, third: false, orbiting: false, orbitYaw: 0, orbitPitch: 0, view: 0, on: false, yaw: 0, pitch: 0, pos: new THREE.Vector3(), vy: 0, vx: 0, vz: 0, onGround: true, keys: new Set(), back: 0, eye: WALK.eye }
     const canvas = renderer.domElement
     const typing = (e) => { const t = e.composedPath ? e.composedPath()[0] : e.target; return t && (t.isContentEditable || /^(input|textarea|select)$/i.test(t.tagName || '')) }
 
@@ -794,7 +824,8 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
     }
     function placeWalkCamera(dt) {
         const p = walk.pos
-        const third = walk.third || walk.orbiting
+        const third = walk.third || walk.orbiting || walk.front     // (front = the Character window is open: show the front of your character)
+        walk.frontK += ((walk.front ? 1 : 0) - walk.frontK) * Math.min(1, dt * 5)
         walk.view += ((third ? 1 : 0) - walk.view) * Math.min(1, dt * 7)
         if (!walk.orbiting) { const k = Math.min(1, dt * 3); walk.orbitYaw -= walk.orbitYaw * k; walk.orbitPitch -= walk.orbitPitch * k }
         camera.position.set(p.x, p.y + walk.eye, p.z)
@@ -803,7 +834,7 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
             fpQuat.copy(camera.quaternion)
             const height = myModel ? myModel.height : 1.7
             aimAt.set(p.x, p.y + height * 0.8, p.z)
-            const yaw = walk.yaw + walk.orbitYaw
+            const yaw = walk.yaw + walk.orbitYaw + Math.PI * walk.frontK
             const pitch = THREE.MathUtils.clamp(-walk.pitch * 0.5 + 0.22 + walk.orbitPitch, -0.4, 1.3)
             // the camera comes in closer when a wall / building / door is between you and it (so it never ends up inside one)
             const want = 1.4 + height * 0.9
@@ -828,6 +859,8 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
     // ---------- the door on the grass: click it to go back home (it opens, you go through into the dark, then white) ----------
     const EXIT = { openDegrees: 100, swingTime: 1.1, moveTime: 2.4, through: 0.9, fovTo: 70, whiteStart: 1.85, whiteTime: 0.5 }
     const exitDoor = gltf.scene.getObjectByName('Door001') || gltf.scene.getObjectByName('Door.001')
+    // the CHAT ROOM sign is on the door's other face (the home side): you only see it once the door swings open
+    try { addDoorSign(exitDoor, { toward: camera.position.clone(), away: true, shade: 0xc8c8c8 }) } catch (e) { console.warn('[door sign]', e) }
     const exitWhite = document.createElement('div')
     exitWhite.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;background:#fff;opacity:0;pointer-events:none;z-index:2147483000'
     document.body.appendChild(exitWhite)
@@ -972,9 +1005,11 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
 
     api.say = say
     api.setPeerSkin = setPeerSkin; api.setMySkin = setMySkin
-    api.setPeer = setPeer; api.renamePeer = renamePeer; api.clearPeers = clearPeers
+    api.setPeer = setPeer; api.renamePeer = renamePeer; api.clearPeers = clearPeers; api.setPeerFlags = setPeerFlags
+    api.walking = () => walk.on       // (true while you walk about, also while the windows are up)
+    api.showFront = (on) => { walk.front = !!on }
     api.resumeWalk = () => { if (walk.on && walk.paused) resumeWalk() }
-    api.update = update; api.startWalk = startWalk; api.stopWalk = stopWalk; api.scene = scene; api.camera = camera; api.walkMap = walkMap; api._walk = walk
+    api.update = update; api.startWalk = startWalk; api.stopWalk = stopWalk; api.scene = scene; api.camera = camera; api.walkMap = walkMap; api._walk = walk; api.exitDoor = exitDoor
     Object.defineProperty(api, 'walking', { get: () => walk.on })
     return api
 }

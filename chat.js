@@ -88,6 +88,10 @@ button{font:inherit;color:#222}
 .charstage{position:relative;flex:1;min-height:0;overflow:hidden;border:1px solid #ddd;border-radius:6px;background:#fbfbf8}
 .charbox{position:absolute;display:block;border:2px solid #8a8ab8;border-radius:3px;box-sizing:content-box;margin:-2px 0 0 -2px;background:#fff repeating-linear-gradient(to right,transparent 0 calc(var(--z)*4 - 1px),#e3e7f2 calc(var(--z)*4 - 1px) calc(var(--z)*4)),repeating-linear-gradient(to bottom,#fff 0 calc(var(--z)*4 - 1px),#e3e7f2 calc(var(--z)*4 - 1px) calc(var(--z)*4));touch-action:none}
 .charbox.hairbox{border-style:dashed;border-color:#b8a8d8}
+.charbox.zoomed{overflow:hidden}
+.charbox.zoomed .charlabel{display:none}
+.charbox .zoombadge{position:absolute;left:3px;bottom:3px;z-index:5;padding:0 5px;border-radius:8px;background:rgba(40,40,90,.8);color:#fff;font-size:10px;line-height:15px;pointer-events:none;display:none}
+.charbox.zoomed .zoombadge{display:block}
 .charbox canvas{position:absolute;left:0;top:0;width:100%;height:100%;image-rendering:pixelated;pointer-events:none}
 .charbox canvas.charover{z-index:2}
 .charbox.headbox .charlabel{left:calc(100% + 6px);top:auto;bottom:2px;font-size:11px;font-weight:bold;color:#6a6aa8}
@@ -154,6 +158,37 @@ button{font:inherit;color:#222}
 .saved b{position:absolute;right:2px;top:2px;width:16px;height:16px;line-height:14px;text-align:center;background:#fff;border:1px solid #666;border-radius:3px;font-size:11px;font-weight:normal}
 .saved b:hover{background:#ffd0d0}
 .hint{display:block;font-size:11px;color:#777}
+/* the admin's name: shimmering colours wherever it shows */
+.adm{background:linear-gradient(90deg,#ff2d6f,#ffb300,#29d17a,#2b9bff,#b24dff,#ff2d6f);background-size:300% 100%;-webkit-background-clip:text;background-clip:text;color:transparent!important;-webkit-text-fill-color:transparent;font-weight:bold;animation:admshine 4s linear infinite}
+.tab.adm{background-color:#fff;-webkit-background-clip:text}
+.msg.admmsg{border-color:#ffb300;box-shadow:0 0 0 1px #ff2d6f}
+@keyframes admshine{to{background-position:300% 0}}
+/* muted: a little crossed-out speaker by the name */
+.muteic{display:inline-block;width:13px;height:13px;flex:none;vertical-align:-2px;color:#d01020}
+.muteic svg{width:100%;height:100%;display:block}
+.mutebar{display:none;position:absolute;left:6px;right:6px;bottom:4px;z-index:5;padding:3px 8px;border-radius:5px;background:#3a0a10;color:#ffd6dc;font-size:11px;align-items:center;gap:6px}
+.mutebar.on{display:flex}
+/* the admin window */
+.adminwin .body{display:block;overflow:auto;padding:8px 10px 18px;font-size:12px}
+.adminwin h4{margin:10px 0 4px;font-size:12px;display:flex;align-items:center;gap:6px;color:#6b4a00;border-bottom:1px solid #f2d39a;padding-bottom:2px}
+.adminwin h4:first-child{margin-top:0}
+.adminwin table{width:100%;border-collapse:collapse;display:table}
+.adminwin tr{display:table-row}
+.adminwin td,.adminwin th{display:table-cell;padding:3px 4px;border-bottom:1px solid #eee;text-align:left;vertical-align:middle;white-space:nowrap}
+.adminwin th{font-size:10px;color:#888;font-weight:normal}
+.adminwin td.ip{font-family:Consolas,monospace;font-size:11px;color:#333}
+.adminwin .nm{display:inline-flex;align-items:center;gap:4px}
+.adminwin input[type=text],.adminwin input[type=password]{border:1px solid #bbb;border-radius:4px;padding:3px 6px;font-size:12px;min-width:0}
+.adminwin select{font-size:11px;border:1px solid #bbb;border-radius:4px}
+.adminwin .ab{border:1px solid #999;background:#fff;border-radius:5px;font-size:11px;padding:2px 8px}
+.adminwin .ab:hover{background:#fff4dc}
+.adminwin .ab.red{border-color:#c03040;color:#b01020}
+.adminwin .ab.sure{background:#c01828;color:#fff}
+.adminwin .row2{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.adminwin .anote{display:block;min-height:15px;margin-top:6px;font-size:11px}
+.adminwin .empty{color:#999;font-style:italic;padding:2px 4px}
+.adminwin .small{font-size:10px;color:#888}
+.bannedwin .body{display:block;padding:14px;font-size:14px;line-height:1.4;color:#b01020;font-weight:bold;text-align:center}
 `
 
 const ICON = {
@@ -167,6 +202,8 @@ const ICON = {
     load: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="8" y="2.5" width="13" height="11" rx="1.5" fill="#e8e8e8"/><rect x="5" y="5.5" width="13" height="11" rx="1.5" fill="#f4f4f4"/><rect x="2" y="8.5" width="13" height="11" rx="1.5" fill="#fff"/><path d="M3.8 17.5l3.2-3.8 2.3 2.5 1.7-1.8 2.4 3.1" fill="#bfe3ff"/><circle cx="6" cy="12" r="1.2" fill="#ffd34d"/></svg>',
     // picker = an eyedropper (take a colour from anything on the screen)
     picker: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="M14.5 6.5l3 3"/><path d="M13 5l1.8-1.8a2.3 2.3 0 0 1 3.2 0l2.8 2.8a2.3 2.3 0 0 1 0 3.2L19 11"/><path d="M12 7l5 5-8.5 8.5H6.5v-2.5z" fill="#fff"/><path d="M8.6 15.4l3.4 0-3 3H7.6v-1z" fill="var(--pick,#3a6fd8)" stroke="none"/><path d="M3 21l3.5-3.5"/></svg>',
+    // mute = a speaker with a line through it
+    mute: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"><path d="M3.5 9.5h3.5l5-4v13l-5-4H3.5z" fill="currentColor"/><path d="M16 9l5 6M21 9l-5 6"/></svg>',
 }
 const icon = (name) => { const t = document.createElement('template'); t.innerHTML = ICON[name]; return t.content.firstChild }
 
@@ -195,7 +232,9 @@ function hexToHsv(hex) {
     return { h: ((hh / 6) + 1) % 1, s: max ? d / max : 0, v: max }
 }
 
-export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename = () => {}, onPeersReset = () => {}, onSay = () => {}, onPeerSkin = () => {}, onCharacter = () => {}, onBackToWalk = () => {} } = {}) {
+export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename = () => {}, onPeersReset = () => {}, onSay = () => {}, onPeerSkin = () => {}, onCharacter = () => {}, onBackToWalk = () => {}, onPeerFlags = () => {}, onCharacterView = () => {} } = {}) {
+    // onCharacterView(open): the Character window opened / closed (the camera turns to show the front of your character)
+    // onPeerFlags(name, { admin, mute }): somebody became the admin / was muted or unmuted (for their name over them on the grass)
     // onPeerSkin(name, character): what somebody drew themselves as.  onCharacter(character): you saved your own
     // onSay(name, colour, drawing): somebody just sent a message (for the speech bubble over them on the grass)
     // onPeer(name, colour, [x, y, z, turn] or null): somebody is walking on the grass / stopped (see sendPos below)
@@ -221,6 +260,8 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     let layout = {}
     try { layout = JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}') } catch (e) {}
     const saveLayout = () => { try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)) } catch (err) {} }
+    // the Character window's place changed (top left): forget the older saved place once
+    if (layout.charPlace !== 2) { delete layout.character; layout.charPlace = 2; saveLayout() }
     let topZ = 10
     const windows = {}
     // def() = { x, y, w?, h? } where it goes the first time. With `resize`, a grip in the corner changes its size (min = [w, h]).
@@ -235,7 +276,8 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         if (w) win.style.width = w + 'px'
         if (hh) win.style.height = hh + 'px'
         const remember = () => { layout[id] = { x: win.offsetLeft, y: win.offsetTop, ...(resize ? { w: win.offsetWidth, h: win.offsetHeight } : {}) }; saveLayout() }
-        win.addEventListener('pointerdown', () => { win.style.zIndex = String(++topZ) })
+        if (id === 'character') win.style.zIndex = '100000'      // the Character window always stays above the others (it can still be dragged about)
+        else win.addEventListener('pointerdown', () => { win.style.zIndex = String(++topZ) })
         // drag by the title bar
         const bar = win.firstChild
         if (onClose) {
@@ -275,6 +317,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         return { win, body }
     }
     function keepOnScreen(win) {
+        if (!win.offsetWidth && !win.offsetHeight) return      // hidden (walking): a hidden window measures 0 x 0 and would be pushed to the corner
         if (win.offsetHeight > window.innerHeight - 8) win.style.height = window.innerHeight - 8 + 'px'
         if (win.offsetWidth > window.innerWidth - 8) win.style.width = window.innerWidth - 8 + 'px'
         const maxX = window.innerWidth - 60, maxY = window.innerHeight - 30
@@ -283,7 +326,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     }
     const onResize = () => { for (const w of Object.values(windows)) keepOnScreen(w) }
     window.addEventListener('resize', onResize)
-    function closeWindow(id) { if (windows[id]) { windows[id].remove(); delete windows[id] } }
+    function closeWindow(id) { if (windows[id]) { windows[id].remove(); delete windows[id]; if (id === 'character') onCharacterView(false) } }
 
     // ---------- state ----------
     let ws = null, alive = true
@@ -322,16 +365,41 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         try { if (ws) { ws.onclose = null; ws.close() } } catch (e) {}
         let opened = false
         try { ws = new WebSocket(url) } catch (e) { return showName('Could not reach the chat server.') }
-        ws.onopen = () => { opened = true }
+        ws.onopen = () => { opened = true; isAdmin = false }
         ws.onclose = () => {
-            if (!alive) return
+            if (!alive || banned) return
             if (!opened) { showName('Could not reach the chat server. Try again later.', pendingName); return }
             if (me) { me = null; onPeersReset(); showName('The connection was lost.') }
         }
         ws.onmessage = (e) => { let m; try { m = JSON.parse(e.data) } catch (err) { return }; handle(m) }
     }
     let triedRooms = 0
+    // ---- admin / banned / muted ----
+    let banned = false, isAdmin = false, adminPass = null, aState = null
+    const muteText = (mute) => mute === -1 ? 'until an admin unmutes them' : mute > 0 ? 'until ' + new Date(mute).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + (new Date(mute).toDateString() === new Date().toDateString() ? '' : ' on ' + new Date(mute).toLocaleDateString()) : ''
+    function showBanned(text) {
+        banned = true
+        for (const id of Object.keys(windows)) closeWindow(id)
+        const { body } = makeWindow('banned', 'Chat', 'bannedwin', () => ({ x: Math.round(window.innerWidth / 2 - 170), y: Math.round(window.innerHeight * 0.3), w: 340 }))
+        body.textContent = text || 'You are banned and can not participate.'
+        try { ws && ws.close() } catch (e) {}
+        onPeersReset()
+    }
+    function setFlags(x, m) {
+        const before = x.mute || 0
+        x.admin = !!m.admin; x.mute = m.mute || 0
+        return before
+    }
     function handle(m) {
+        if (m.t === 'banned') { showBanned(m.msg); return }
+        if (m.t === 'a-ok') { isAdmin = true; if (myTab) myTab.classList.add('adm'); renderAdmin(); return }
+        if (m.t === 'a-out') { isAdmin = false; adminPass = null; aState = null; if (myTab) myTab.classList.remove('adm'); renderAdmin(); return }
+        if (m.t === 'a-state') { aState = m; renderAdmin(); return }
+        if (m.t === 'a-note') { adminNote(m.msg, true); return }
+        if (m.t === 'a-log') { gotLog(m); return }
+        if (m.t === 'cleared') { if (feed) feed.textContent = ''; mini.textContent = ''; addLine('', 'The chat history was cleared'); return }
+        if (m.t === 'error' && m.field === 'admin') { if (!isAdmin) adminPass = null; adminNote(m.msg); return }
+        if (m.t === 'error' && m.field === 'mute') { showError('You are muted ' + muteText(m.until === -1 ? -1 : m.until).replace('them', 'you') + '.'); return }
         if (m.t === 'hello') {
             // you had a name here before: you get it back straight away
             if (!pendingName && m.saved) pendingName = m.saved
@@ -355,11 +423,26 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         if (m.t === 'joined') {
             charReady.then(() => send({ t: 'skin', skin: packCharacter() }))   // tell the room what you look like
             me = m.you; members = m.members; mini.textContent = ''; showChat()
+            for (const x of members) if (x.name !== me.name) onPeerFlags(x.name, { admin: !!x.admin, mute: x.mute || 0 })
             for (const x of members) if (x.pos && x.name !== me.name) onPeer(x.name, colorOf(x.color), x.pos)
+            if (adminPass && !isAdmin) send({ t: 'admin', pass: adminPass })     // (logged in before the connection dropped)
+            updateMuteBar()
             return
         }
         if (!me) return
-        if (m.t === 'enter') { members.push({ name: m.name, color: m.color }); drawWho(); addLine('Now entering ', m.name) }
+        if (m.t === 'enter') { members.push({ name: m.name, color: m.color, admin: !!m.admin, mute: m.mute || 0 }); onPeerFlags(m.name, { admin: !!m.admin, mute: m.mute || 0 }); drawWho(); addLine('Now entering ', m.name) }
+        else if (m.t === 'flags') {
+            const x = members.find((y) => y.name === m.name)
+            const before = x ? setFlags(x, m) : 0
+            if (m.name === me.name) { const b2 = setFlags(me, m); updateMuteBar(); if (!x) { if (!b2 && m.mute) addLine('', 'You were muted ' + muteText(m.mute).replace('them', 'you')); else if (b2 && !m.mute) addLine('', 'You can talk again') } }
+            if (x) {
+                if (!before && m.mute) addLine('', `"${m.name}" was muted ${muteText(m.mute)}`)
+                else if (before && !m.mute) addLine('', `"${m.name}" can talk again`)
+            }
+            if (m.name !== me.name) onPeerFlags(m.name, { admin: !!m.admin, mute: m.mute || 0 })
+            drawWho()
+            if (isAdmin) send({ t: 'a-state' })
+        }
         else if (m.t === 'exit') { members = members.filter((x) => x.name !== m.name); drawWho(); addLine('Now leaving ', m.name); onPeer(m.name, null, null) }
         else if (m.t === 'msg') {
             addToFeed(messageNode(m))
@@ -459,7 +542,8 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     }
     function messageNode(m, small) {
         const box = h('div', 'msg', { style: { '--c': colorOf(m.color) } })
-        const tab = h('span', 'tab', { text: m.name })
+        const tab = h('span', 'tab' + (m.admin ? ' adm' : ''), { text: m.name })
+        if (m.admin) box.classList.add('admmsg')
         const when = h('span', 'when', { text: timeText(m.at), title: new Date(m.at || Date.now()).toString() })
         box.append(tab, when)
         requestAnimationFrame(() => { when.style.left = tab.offsetWidth + 2 + 'px'; when.style.right = 'auto' })   // right after the name (a wide drawing could hide it on the right)
@@ -481,7 +565,10 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         if (!whoList) return
         whoList.textContent = ''
         for (const m of members) {
-            whoList.appendChild(h('div', m.name === me.name ? 'me' : '', { style: { '--c': colorOf(m.color) } }, [h('i'), document.createTextNode(m.name + (m.name === me.name ? ' (you)' : ''))]))
+            const kids = [h('i'), h('span', m.admin ? 'adm' : '', { text: m.name, title: m.admin ? 'the admin' : '' })]
+            if (m.mute) { const ic = h('span', 'muteic', { title: 'muted ' + muteText(m.mute) }); ic.appendChild(icon('mute')); kids.push(ic) }
+            if (m.name === me.name) kids.push(document.createTextNode(' (you)'))
+            whoList.appendChild(h('div', m.name === me.name ? 'me' : '', { style: { '--c': colorOf(m.color) } }, kids))
         }
     }
     function showError(text, good) {
@@ -537,7 +624,17 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     let pw = DRAW_W, ph = DRAW_H      // size of the drawing (little pixels); follows the size of the Message window
     let myTab = null, nameBtn = null, renamingFrom = null, toolsEl = null
 
-    let composerSetMode = null
+    let composerSetMode = null, muteBar = null
+    // while you are muted, the Message window says so (and until when)
+    function updateMuteBar() {
+        if (!muteBar || !me) return
+        muteBar.textContent = ''
+        muteBar.classList.toggle('on', !!me.mute)
+        if (!me.mute) return
+        const ic = h('span', 'muteic'); ic.style.color = '#ff8090'; ic.appendChild(icon('mute'))
+        muteBar.append(ic, document.createTextNode('You are muted ' + muteText(me.mute).replace('them', 'you') + '. Your messages are not sent.'))
+    }
+    setInterval(() => { if (me && me.mute > 0 && me.mute <= Date.now()) { me.mute = 0; updateMuteBar() } }, 15000)
     function buildComposer(win, body) {
         paper = h('div', 'paper')
         words = h('canvas', '', { width: pw, height: ph })
@@ -549,6 +646,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         words.style.pointerEvents = 'none'
         myTab = tab
         tab.classList.add('mine'); tab.title = 'click to change your name'
+        if (isAdmin) tab.classList.add('adm')
         tab.addEventListener('click', startRename)
         requestAnimationFrame(() => { tabWidth = Math.ceil((tab.offsetWidth + 2) / k); fitPaper() })
 
@@ -595,6 +693,9 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         body.append(tools, paper, side)
         errLine = h('span', 'err')
         win.appendChild(errLine)
+        muteBar = h('div', 'mutebar')
+        win.appendChild(muteBar)
+        updateMuteBar()
 
         // ---- pop-ups ----
         let pop = null
@@ -1108,8 +1209,9 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     function toggleCharWindow() {
         if (windows.character) { closeWindow('character'); return }
         const W = window.innerWidth, H = window.innerHeight
-        const { win, body } = makeWindow('character', 'Character', 'charwin', () => ({ x: Math.max(10, Math.round(W / 2 - 300)), y: Math.max(10, Math.round(H / 2 - 330)), w: Math.min(600, W - 20), h: Math.min(660, H - 20) }),
+        const { win, body } = makeWindow('character', 'Character', 'charwin', () => ({ x: 10, y: 10, w: Math.min(670, W - 20), h: Math.min(770, H - 20) }),   // top left, so your character (in the middle) stays clear
             { resize: [330, 360], onResize: () => layoutChar(), onClose: () => closeWindow('character') })
+        onCharacterView(true)
         // tools (shared with the Message window: same colour and size)
         const tools = h('div', 'tools chartools')
         const tb = (label, title, fn) => { const b = h('button', 'tool', { type: 'button', title, text: label }); b.addEventListener('click', fn); tools.appendChild(b); return b }
@@ -1197,13 +1299,17 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     let charMode = 'pen', charSize = 1
     // every part's box, with the part's picture (the head also shows the hair over it)
     let charBoxes = {}
+    // each drawing box can be zoomed with the mouse wheel (up to CHAR_ZOOM_MAX times) for fine details; right / middle drag moves the picture
+    const CHAR_ZOOM_MIN = 1, CHAR_ZOOM_MAX = 16
+    const charView = {}                      // part -> { k: zoom, x, y: where the picture's top left is inside the box (px, 0 or negative) }
+    const viewOf = (p) => charView[p] || (charView[p] = { k: 1, x: 0, y: 0 })
     function buildStage() {
         if (!charStage) return
         charStage.textContent = ''
         charBoxes = {}
         for (const p of PARTS) {
             const label = p === 'hair' ? 'hair (optional, shows over the head)' : p === 'head' ? 'head' : { head: 'head', torso: 'body', armR: 'right arm', armL: 'left arm', legR: 'right leg', legL: 'left leg' }[p]
-            const box = h('div', 'charbox' + (p === 'hair' ? ' hairbox' : p === 'head' ? ' headbox' : ''), { title: label }, [h('span', 'charlabel', { text: label })])
+            const box = h('div', 'charbox' + (p === 'hair' ? ' hairbox' : p === 'head' ? ' headbox' : ''), { title: label + ' (mouse wheel zooms, right-drag moves)' }, [h('span', 'charlabel', { text: label }), h('span', 'zoombadge')])
             const overlay = p === 'head' ? h('canvas', 'charover', { width: PART_SIZES.hair[0], height: PART_SIZES.hair[1] }) : null   // the hair, shown over the head
             charBoxes[p] = { box, overlay }
             wireCharBox(p, box)
@@ -1251,13 +1357,20 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             const c = charCanvas[charSide][p]
             entry.box.style.left = ox + x * z + 'px'; entry.box.style.top = y * z + 'px'
             entry.box.style.width = w * z + 'px'; entry.box.style.height = hh * z + 'px'
-            entry.box.style.setProperty('--z', z + 'px')
+            const view = viewOf(p), k = view.k
+            view.x = Math.min(0, Math.max(view.x, w * z * (1 - k))); view.y = Math.min(0, Math.max(view.y, hh * z * (1 - k)))      // (never show empty space beside the picture)
+            entry.box.style.setProperty('--z', z * k + 'px')
+            entry.box.classList.toggle('zoomed', k > 1.001)
+            entry.box.style.backgroundPosition = k > 1.001 ? `${view.x}px ${view.y}px, ${view.x}px ${view.y}px` : ''
+            entry.box.querySelector('.zoombadge').textContent = '\u00D7' + (Math.round(k * 10) / 10)
             if (c.parentNode !== entry.box) { entry.box.querySelectorAll('canvas.part').forEach((n) => n.remove()); c.className = 'part'; entry.box.insertBefore(c, entry.box.firstChild) }
+            if (k > 1.001) { c.style.width = w * z * k + 'px'; c.style.height = hh * z * k + 'px'; c.style.left = view.x + 'px'; c.style.top = view.y + 'px' }
+            else { c.style.width = c.style.height = c.style.left = c.style.top = '' }
             if (entry.overlay) {
                 const o = entry.overlay, g = o.getContext('2d')
                 g.clearRect(0, 0, o.width, o.height); g.drawImage(charCanvas[charSide].hair, 0, 0)
-                o.style.left = -HAIR_OFFSET[0] * z + 'px'; o.style.top = -HAIR_OFFSET[1] * z + 'px'
-                o.style.width = PART_SIZES.hair[0] * z + 'px'; o.style.height = PART_SIZES.hair[1] * z + 'px'
+                o.style.left = view.x - HAIR_OFFSET[0] * z * k + 'px'; o.style.top = view.y - HAIR_OFFSET[1] * z * k + 'px'
+                o.style.width = PART_SIZES.hair[0] * z * k + 'px'; o.style.height = PART_SIZES.hair[1] * z * k + 'px'
                 if (o.parentNode !== entry.box) entry.box.appendChild(o)
             }
         }
@@ -1283,6 +1396,28 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             if (charSide === 'front' && mirrorBack) mirrorPart(p)          // the back follows the front (mirror on)
             refreshCharWindow()
         }
+        // mouse wheel: zoom in / out around the pointer; right or middle button drag: move the picture about
+        box.addEventListener('wheel', (e) => {
+            e.preventDefault()
+            const view = viewOf(p), r = box.getBoundingClientRect(), z = charZoom
+            const cx = e.clientX - r.left - 2, cy = e.clientY - r.top - 2                  // (2 = the border)
+            const k = Math.min(CHAR_ZOOM_MAX, Math.max(CHAR_ZOOM_MIN, view.k * (e.deltaY < 0 ? 1.25 : 0.8)))
+            const u = (cx - view.x) / view.k, v = (cy - view.y) / view.k                   // the spot under the pointer stays under the pointer
+            view.x = cx - u * k; view.y = cy - v * k; view.k = Math.abs(k - 1) < 0.06 ? 1 : k
+            if (view.k === 1) { view.x = 0; view.y = 0 }
+            refreshCharWindow()
+        }, { passive: false })
+        box.addEventListener('contextmenu', (e) => e.preventDefault())
+        let pan = null
+        box.addEventListener('pointerdown', (e) => {
+            if (e.pointerType === 'mouse' && (e.button === 1 || e.button === 2)) {
+                e.preventDefault(); box.setPointerCapture(e.pointerId)
+                const view = viewOf(p); pan = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y }
+            }
+        })
+        box.addEventListener('pointermove', (e) => { if (!pan) return; const view = viewOf(p); view.x = pan.vx + e.clientX - pan.x; view.y = pan.vy + e.clientY - pan.y; refreshCharWindow() })
+        const endPan = () => { pan = null }
+        box.addEventListener('pointerup', endPan); box.addEventListener('pointercancel', endPan)
         box.addEventListener('pointerdown', (e) => {
             if (e.button !== 0 && e.pointerType === 'mouse') return
             e.preventDefault()
@@ -1346,9 +1481,248 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         host.remove()
     }
 
+    // =================== 5. ADMIN ===================
+    // Ctrl+Shift+` opens it. Log in with the admin password (server/data/admin-token.txt, the ADMIN_TOKEN you gave Cloudflare).
+    // IP addresses stay locked on the server: they only show here after you load your private key (server/data/log-private.pem).
+    // The key is read in this page only, kept in memory, and never sent anywhere.
+    let privKey = null, adminNoteEl = null, logParts = null, logBusy = false
+    const ipCache = new Map()
+    const looksPlain = (v) => typeof v === 'string' && v.length <= 45 && /^[0-9a-f:.]+$/i.test(v) && /[.:]/.test(v)
+    async function ipText(v) {
+        if (!v) return '-'
+        if (looksPlain(v) || v === 'unknown') return v
+        if (!privKey) return 'locked'
+        if (ipCache.has(v)) return ipCache.get(v)
+        let out = '(cannot unlock)'
+        try {
+            const bytes = Uint8Array.from(atob(v), (c) => c.charCodeAt(0))
+            out = new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'RSA-OAEP' }, privKey, bytes))
+        } catch (e) {}
+        ipCache.set(v, out)
+        return out
+    }
+    async function loadKeyFile(file) {
+        const pem = await file.text()
+        if (!/BEGIN PRIVATE KEY/.test(pem)) throw new Error('not a private key (log-private.pem)')
+        const b64 = pem.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '')
+        const der = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
+        privKey = await crypto.subtle.importKey('pkcs8', der, { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['decrypt'])
+        ipCache.clear()
+    }
+    let lastNote = null           // (kept so a refresh of the window doesn't wipe it)
+    function adminNote(text, good) {
+        lastNote = { text, good, until: Date.now() + 5000 }
+        if (!adminNoteEl) { if (!good) showError(text); return }
+        adminNoteEl.textContent = text
+        adminNoteEl.style.color = good ? '#1a8a3a' : '#d01020'
+        clearTimeout(adminNote.t); adminNote.t = setTimeout(() => { if (adminNoteEl) adminNoteEl.textContent = '' }, 5000)
+    }
+    function openAdmin() {
+        if (!me || banned) return
+        if (windows.admin) { closeWindow('admin'); adminNoteEl = null; return }
+        makeWindow('admin', 'Admin', 'adminwin', () => ({ x: Math.max(10, Math.round(window.innerWidth / 2 - 280)), y: 50, w: Math.min(560, window.innerWidth - 20), h: Math.min(600, window.innerHeight - 70) }),
+            { resize: [340, 200], onClose: () => { closeWindow('admin'); adminNoteEl = null } })
+        renderAdmin()
+        if (isAdmin) send({ t: 'a-state' })
+    }
+    const ab = (text, fn, cls = '') => { const b = h('button', 'ab ' + cls, { type: 'button', text }); b.addEventListener('click', fn); return b }
+    // a button that has to be clicked twice (for bans)
+    const sureButton = (text, fn) => {
+        const b = ab(text, () => {
+            if (b.classList.contains('sure')) { clearTimeout(b.t); fn(); return }
+            b.classList.add('sure'); b.textContent = 'Sure? ' + text
+            b.t = setTimeout(() => { b.classList.remove('sure'); b.textContent = text }, 3000)
+        }, 'red')
+        return b
+    }
+    const nameCell = (p) => {
+        const span = h('span', 'nm', {}, [h('span', p.admin ? 'adm' : '', { text: p.name || '(no name)' })])
+        if (p.mute) { const ic = h('span', 'muteic', { title: 'muted ' + muteText(p.mute) }); ic.appendChild(icon('mute')); span.appendChild(ic) }
+        return span
+    }
+    const ipCell = (v) => { const td = h('td', 'ip', { text: '...' }); ipText(v).then((t) => { td.textContent = t; if (t === 'locked') td.title = 'load your private key below to see addresses' }); return td }
+    const dateText = (at) => new Date(at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+    function renderAdmin() {
+        const win = windows.admin
+        if (!win) return
+        const body = win.querySelector('.body')
+        const keepScroll = body.scrollTop
+        body.textContent = ''
+        adminNoteEl = h('span', 'anote')
+        if (!isAdmin) {
+            const pass = h('input', '', { type: 'password', placeholder: 'admin password', autocomplete: 'current-password', spellcheck: false })
+            const go = () => { if (!pass.value) return; adminPass = pass.value; send({ t: 'admin', pass: pass.value }); pass.value = ''; adminNote('Checking...', true) }
+            pass.addEventListener('keydown', (e) => { if (e.key === 'Enter') go() })
+            body.append(h('h4', '', { text: 'Log in as the admin' }), h('div', 'row2', {}, [pass, ab('Log in', go)]),
+                h('span', 'small', { text: 'The password is in server/data/admin-token.txt on your computer. 5 wrong tries locks this address out for 15 minutes.' }), adminNoteEl)
+            setTimeout(() => pass.focus(), 30)
+            return
+        }
+        const st = aState || { online: [], bans: [], mutes: [] }
+        // --- people here now ---
+        body.appendChild(h('h4', '', {}, [document.createTextNode('People here now (' + st.online.length + ')'), ab('refresh', () => send({ t: 'a-state' })), ab('log out', () => send({ t: 'a-logout' }))]))
+        const people = h('table')
+        people.appendChild(h('tr', '', {}, ['Name', 'Room', 'IP', 'Mute', ''].map((t) => h('th', '', { text: t }))))
+        for (const p of st.online) {
+            const you = p.name === me.name
+            const muteTd = h('td')
+            if (you) muteTd.appendChild(h('span', 'small', { text: 'you' }))
+            else if (p.mute) muteTd.append(ab('Unmute', () => send({ t: 'a-unmute', key: p.key })), h('span', 'small', { text: ' ' + muteText(p.mute).replace('until an admin unmutes them', 'until you unmute') }))
+            else {
+                const sel = h('select')
+                for (const [label, v] of [['5 min', 5], ['15 min', 15], ['1 hour', 60], ['1 day', 1440], ['1 week', 10080], ['until unmuted', '']]) sel.appendChild(h('option', '', { text: label, value: String(v) }))
+                sel.value = '15'
+                muteTd.append(sel, document.createTextNode(' '), ab('Mute', () => send({ t: 'a-mute', name: p.name, minutes: sel.value ? Number(sel.value) : null })))
+            }
+            people.appendChild(h('tr', '', {}, [h('td', '', {}, [nameCell(p)]), h('td', '', { text: p.room || 'lobby' }), ipCell(p.ip), muteTd, h('td', '', {}, you ? [] : [sureButton('Ban', () => send({ t: 'a-ban', name: p.name }))])]))
+        }
+        body.appendChild(people)
+        // --- ban by name or address ---
+        const who = h('input', '', { type: 'text', placeholder: 'name or IP address', spellcheck: false })
+        const doBan = () => { const v = who.value.trim(); if (!v) return; send(looksPlain(v) ? { t: 'a-ban', ip: v } : { t: 'a-ban', name: v }); who.value = '' }
+        body.append(h('h4', '', { text: 'Ban somebody who is not here (by name or IP address)' }), h('div', 'row2', {}, [who, sureButton('Ban', doBan)]))
+        // --- banned ---
+        body.appendChild(h('h4', '', { text: 'Banned (' + st.bans.length + ')' }))
+        if (!st.bans.length) body.appendChild(h('div', 'empty', { text: 'nobody' }))
+        else {
+            const t = h('table'); t.appendChild(h('tr', '', {}, ['Name', 'IP', 'When', 'By', ''].map((x) => h('th', '', { text: x }))))
+            for (const b of st.bans) t.appendChild(h('tr', '', {}, [h('td', '', { text: b.name || '(unknown)' }), ipCell(b.ip), h('td', '', { text: dateText(b.at) }), h('td', '', { text: b.by || '' }), h('td', '', {}, [ab('Unban', () => send({ t: 'a-unban', key: b.key }))])]))
+            body.appendChild(t)
+        }
+        // --- muted ---
+        body.appendChild(h('h4', '', { text: 'Muted (' + st.mutes.length + ')' }))
+        if (!st.mutes.length) body.appendChild(h('div', 'empty', { text: 'nobody' }))
+        else {
+            const t = h('table'); t.appendChild(h('tr', '', {}, ['Name', 'Until', 'By', ''].map((x) => h('th', '', { text: x }))))
+            for (const r of st.mutes) t.appendChild(h('tr', '', {}, [h('td', '', { text: r.name || '' }), h('td', '', { text: r.until == null ? 'until you unmute' : dateText(r.until) }), h('td', '', { text: r.by || '' }), h('td', '', {}, [ab('Unmute', () => send({ t: 'a-unmute', key: r.key }))])]))
+            body.appendChild(t)
+        }
+        // --- the chat history ---
+        body.append(h('h4', '', { text: 'Chat history' }), h('div', 'row2', {}, [sureButton('Clear chat history', () => send({ t: 'a-clear' })),
+            h('span', 'small', { text: 'Empties the chat for everybody, now and for people who join later. The log (below) keeps everything.' })]))
+        // --- addresses + log ---
+        const keyBtn = ab(privKey ? 'Private key loaded' : 'Load private key...', () => {
+            const input = document.createElement('input'); input.type = 'file'; input.accept = '.pem'
+            input.addEventListener('change', async () => {
+                const f = input.files && input.files[0]
+                if (!f) return
+                try { await loadKeyFile(f); renderAdmin(); adminNote('Key loaded: IP addresses are shown (only in this page).', true) } catch (e) { adminNote('Could not use that file: ' + e.message) }
+            })
+            input.click()
+        })
+        const howMany = h('select')
+        for (const [label, v] of [['last 1,000', 1000], ['last 5,000', 5000], ['last 20,000', 20000]]) howMany.appendChild(h('option', '', { text: label, value: String(v) }))
+        howMany.value = '5000'
+        const dl = ab(logBusy ? 'Working...' : 'Download chat log (.md)', () => {
+            if (logBusy) return
+            logBusy = true; logParts = []; dl.textContent = 'Downloading...'
+            send({ t: 'a-log', limit: Number(howMany.value) })
+        })
+        body.append(h('h4', '', { text: 'IP addresses and the chat log' }),
+            h('div', 'row2', {}, [keyBtn, howMany, dl]),
+            h('span', 'small', { text: privKey ? 'Addresses are unlocked in this page only. Closing the page forgets the key.' : 'Without the key the log still downloads, with addresses shown as locked. The key is server/data/log-private.pem on your computer: it is only read here and never sent anywhere.' }),
+            adminNoteEl)
+        if (lastNote && lastNote.until > Date.now()) { adminNoteEl.textContent = lastNote.text; adminNoteEl.style.color = lastNote.good ? '#1a8a3a' : '#d01020' }
+        body.scrollTop = keepScroll
+    }
+
+    // ---- the log as a neat Markdown file ----
+    async function gotLog(m) {
+        if (!logParts) return
+        logParts.push(...(m.rows || []))
+        adminNote('Downloading the log: ' + logParts.length + ' / ' + m.total, true)
+        if (!m.done) return
+        const rows = logParts; logParts = null
+        try {
+            for (let i = 0; i < rows.length; i++) {
+                rows[i].ipShown = await ipText(rows[i].ip)
+                if (i % 200 === 199) adminNote('Unlocking addresses: ' + (i + 1) + ' / ' + rows.length, true)
+            }
+            const banIps = await Promise.all((aState ? aState.bans : []).map((b) => ipText(b.ip)))
+            downloadText(logMarkdown(rows, banIps), 'glasshead-chat-log-' + new Date().toISOString().slice(0, 10) + '.md')
+            adminNote('Saved the log (' + rows.length + ' entries).', true)
+        } catch (e) { adminNote('Could not make the log: ' + e.message) }
+        logBusy = false
+        renderAdmin()
+    }
+    function downloadText(text, filename) {
+        const a = document.createElement('a')
+        a.href = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }))
+        a.download = filename
+        document.body.appendChild(a); a.click(); a.remove()
+        setTimeout(() => URL.revokeObjectURL(a.href), 3000)
+    }
+    const EVENT_WORDS = {
+        connect: 'connected', name: 'picked a name', join: 'joined room', leave: 'left room', say: 'said', rename: 'changed name',
+        disconnect: 'disconnected', refused: 'turned away (banned)', admin: 'ADMIN logged in', 'admin-out': 'admin logged out',
+        'admin-fail': 'WRONG ADMIN PASSWORD', clear: 'CLEARED THE CHAT', 'admin-log': 'downloaded the log', ban: 'BAN', unban: 'unban', mute: 'mute', unmute: 'unmute',
+    }
+    function logMarkdown(rows, banIps) {
+        const cell = (v) => String(v == null ? '' : v).replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/[\r\n]+/g, ' / ').replace(/</g, '&lt;').trim()
+        const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''
+        const time = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+        const day = (t) => new Date(t).toLocaleDateString([], { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })
+        const full = (t) => new Date(t).toLocaleString([], { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+        const out = []
+        out.push('# Glasshead chat log', '')
+        out.push(`- **Downloaded:** ${full(Date.now())} (${zone})`)
+        out.push(`- **Entries:** ${rows.length}` + (rows.length ? ` (${full(rows[0].t)} to ${full(rows[rows.length - 1].t)})` : ''))
+        out.push(`- **Messages:** ${rows.filter((r) => r.ev === 'say').length}`)
+        out.push(`- **IP addresses:** ${privKey || rows.every((r) => looksPlain(r.ip) || !r.ip) ? 'shown' : 'locked (load your private key in the Admin window to show them)'}`)
+        out.push('', '> Private: this file has visitors\' IP addresses in it. Do not share or publish it.', '')
+        // people
+        const people = new Map()
+        for (const r of rows) {
+            if (!r.user) continue
+            const k = r.user
+            if (!people.has(k)) people.set(k, { ips: new Set(), first: r.t, last: r.t, said: 0 })
+            const p = people.get(k)
+            if (r.ipShown && r.ipShown !== '-') p.ips.add(r.ipShown)
+            p.last = r.t
+            if (r.ev === 'say') p.said++
+        }
+        out.push('## People', '', '| Name | IP addresses | First seen | Last seen | Messages |', '|---|---|---|---|---:|')
+        for (const [name, p] of [...people].sort((a, b) => (a[1].last < b[1].last ? 1 : -1))) out.push(`| ${cell(name)} | ${cell([...p.ips].join(', '))} | ${cell(full(p.first))} | ${cell(full(p.last))} | ${p.said} |`)
+        if (!people.size) out.push('| (nobody) | | | | |')
+        // addresses: who used each one
+        const byIp = new Map()
+        for (const r of rows) if (r.ipShown && r.ipShown !== '-' && r.ipShown !== 'locked') { if (!byIp.has(r.ipShown)) byIp.set(r.ipShown, new Set()); if (r.user) byIp.get(r.ipShown).add(r.user) }
+        if (byIp.size) {
+            out.push('', '## IP addresses', '', '| IP address | Names used |', '|---|---|')
+            for (const [ip, ns] of byIp) out.push(`| ${cell(ip)} | ${cell([...ns].join(', ') || '(no name)')} |`)
+        }
+        // bans and mutes right now
+        const st = aState || { bans: [], mutes: [] }
+        out.push('', '## Banned now', '')
+        if (!st.bans.length) out.push('Nobody.')
+        else { out.push('| Name | IP address | Since | By |', '|---|---|---|---|'); st.bans.forEach((b, i) => out.push(`| ${cell(b.name || '(unknown)')} | ${cell(banIps[i])} | ${cell(full(b.at))} | ${cell(b.by)} |`)) }
+        out.push('', '## Muted now', '')
+        if (!st.mutes.length) out.push('Nobody.')
+        else { out.push('| Name | Until | By |', '|---|---|---|'); for (const r of st.mutes) out.push(`| ${cell(r.name)} | ${cell(r.until == null ? 'until unmuted' : full(r.until))} | ${cell(r.by)} |`) }
+        // everything, day by day
+        out.push('', '## Log, day by day', '')
+        let lastDay = ''
+        for (const r of rows) {
+            const d = day(r.t)
+            if (d !== lastDay) { out.push('', '### ' + d, '', '| Time | What | Name | Room | IP address | Message |', '|---|---|---|---|---|---|'); lastDay = d }
+            let what = EVENT_WORDS[r.ev] || r.ev
+            if (/^[A-Z]/.test(what) && what === what.toUpperCase()) what = '**' + what + '**'
+            let text = r.text || ''
+            if (r.ev === 'say' && r.imgBytes) text = (text ? text + ' ' : '') + `[drawing, ${Math.max(1, Math.round(r.imgBytes * 0.75 / 1024))} KB]`
+            out.push(`| ${cell(time(r.t))} | ${what} | ${cell(r.user)} | ${cell(r.room)} | ${cell(r.ipShown)} | ${cell(text)} |`)
+        }
+        out.push('')
+        return out.join('\n')
+    }
+    // Ctrl+Shift+` (the key left of 1): the admin window
+    window.addEventListener('keydown', (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.code === 'Backquote' && me && !document.pointerLockElement) { e.preventDefault(); e.stopPropagation(); openAdmin() }
+    }, true)
+
     // hide / show every window (walking around with the glasshead cheat hides them)
     function setHidden(hidden) {
         layer.style.display = hidden ? 'none' : 'block'
+        if (!hidden) onResize()                                  // (the screen may have changed size while they were away)
         mini.style.display = hidden && me ? 'block' : 'none'      // walking: the see-through live chat instead
         if (hidden) mini.scrollTop = mini.scrollHeight
         if (hidden) { focused = false; walkChat = false }
@@ -1359,5 +1733,5 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
 
     connect()          // the server says hello with your saved name (if any), or the name window comes up
     charReady.then(() => onCharacter(packCharacter()))
-    return { destroy, setHidden, sendPos, unlockCharacter, startTyping }
+    return { destroy, setHidden, sendPos, unlockCharacter, startTyping, openAdmin }
 }

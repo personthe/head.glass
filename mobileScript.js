@@ -248,7 +248,7 @@ function enableCode() {
 
 
 const envTask = startLoadTask('env map', 300000);
-const ENV = new THREE.TextureLoader().load( './imges/envmaper.png', envTask.finish, undefined, (e) => envTask.onError(e) );
+const ENV = new THREE.TextureLoader().load( './imges/envmaper.jpg', envTask.finish, undefined, (e) => envTask.onError(e) );
 ENV.mapping = THREE.SphericalReflectionMapping;
 const glass = new THREE.MeshBasicMaterial({color:'green'})
 

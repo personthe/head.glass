@@ -26,6 +26,9 @@ import GUI from 'https://cdn.jsdelivr.net/npm/lil-gui@0.17/+esm'
 
 import { CASSETTES, DEFAULT_INSERTED_POSE, HOVER_LIFT, LOCAL_Y_OFFSET } from './cassettes.js'
 import { CONSOLE_ART } from './consoleArt.js'
+import { addDoorSign } from './doorSign.js'
+import { startHomePresence } from './homePresence.js'
+import { buildCharacter } from './character3d.js'
 
 // DEV MODE = the page is running under `npm run dev` on this computer (vite.config.js answers /__dev/ping).
 // In dev mode, cassettes made in the Cassette.exe window and every value changed in the debug window are written
@@ -683,6 +686,8 @@ function setupDoorTwo(room) {
     // click-box around the closed door
     roomGroup.updateMatrixWorld(true)
     const box = new THREE.Box3().setFromObject(door2)
+    // the CHAT ROOM sign, on the face of the door that looks into the room
+    try { addDoorSign(door2, { toward: door2.parent.localToWorld(new THREE.Vector3(0, door2.position.y, 0)) }) } catch (e) { console.warn('[door sign]', e) }
     const size = box.getSize(new THREE.Vector3()), centre = box.getCenter(new THREE.Vector3())
     door2Box = makeHitbox(worldBoxMaterial, [size.x + 0.06, size.y, size.z + 0.06], centre.toArray())
     worldTargets.push({ box: door2Box, onClick: toggleDoorTwo })
@@ -829,6 +834,7 @@ loadModel('music cabinet', './objects/MusicCabnet.gltf', 7582174, (gltf) => {
 
     makeCabinetTaller(cabinet)
     cabinet.position.x += CABINET_DX   // (the whole model, the back button text included)
+    setupHoldFrame(cabinet)
     playerSlotMarker  = cabinet.getObjectByName('cartIN')
     volumeKnob        = cabinet.getObjectByName('volumebutton')
     // the knob model is built at the lowest volume (0.05); slide it to where START_VOLUME sits, one 0.15 notch per volume step
@@ -2505,6 +2511,168 @@ function playPictureShot() {
     }, 5000)
 }
 
+
+// =====================================================================
+// 9b. THE LITTLE PHOTO ON THE CABINET: hold it to pick it up
+//     While music is playing (not in first-person), pressing and holding the photo frame on top of the cabinet
+//     lifts it toward you and turns it round: on its back it says "type glasshead". Let go and it goes back.
+// =====================================================================
+const HOLD_FRAME = {
+    liftTime: 0.55,        // seconds to come up and turn round
+    dropTime: 0.45,        // seconds to go back down
+    fill: 0.62,            // how much of the screen's height the frame fills when held
+    hop: 0.035,            // how high it arcs on the way (room units)
+    tilt: 0.12,            // a little lean back while held (radians), like holding it in your hand
+}
+const holdFrame = { pivot: null, meshes: [], rest: null, t: 0, held: false, q: new THREE.Quaternion(), p: new THREE.Vector3(), cabInv: new THREE.Matrix4(), m: new THREE.Matrix4() }
+// (hovering the photo plays its own song and pauses the tape - that counts as music playing too, or the hold would fail in the zoomed photo view)
+const musicPlaying = () => photoMusic.wantOn || photoMusic.pausedTapes.size > 0 || cassettes.some((tape) => !tape.audio.paused && !tape.audio.ended)
+const frameHoldable = () => Boolean(holdFrame.pivot) && musicPlaying() && !fpsMode && !state.leaving && !tapeWindow.pointerInside && !doorScene
+
+// the back: "type" over "glasshead" (bold red, black outline)
+function frameBackTexture() {
+    const c = document.createElement('canvas'); c.width = 512; c.height = 512
+    const g = c.getContext('2d')
+    g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round'
+    const word = (text, font, y, fill, outline) => {
+        g.font = font
+        let size = parseInt(font.match(/(\d+)px/)[1], 10)
+        while (g.measureText(text).width > 470 && size > 20) { size -= 4; g.font = font.replace(/\d+px/, size + 'px') }
+        g.lineWidth = outline; g.strokeStyle = '#000'; g.strokeText(text, 256, y)
+        g.fillStyle = fill; g.fillText(text, 256, y)
+    }
+    word('type', '600 92px Arial, Helvetica, sans-serif', 190, '#ffffff', 14)
+    word('glasshead', '900 120px Arial Black, Arial, Helvetica, sans-serif', 320, '#ff1a1a', 18)
+    const texture = new THREE.CanvasTexture(c)
+    texture.encoding = THREE.sRGBEncoding
+    texture.anisotropy = 4
+    return texture
+}
+
+function setupHoldFrame(root) {
+    const photo = [], wood = []
+    root.traverse((o) => {
+        if (!o.isMesh || !o.material) return
+        if (o.material.name === 'pic') photo.push(o)
+        else if (o.material.name === 'floorwood.001') wood.push(o)
+    })
+    if (!photo.length || !wood.length) { console.warn('[photo frame] not found in the cabinet model'); return }
+    const parent = photo[0].parent
+    root.updateMatrixWorld(true)
+
+    // the photo's corners in the room: its middle, which way is up, which way the back faces
+    const corners = []
+    const pos = photo[0].geometry.attributes.position
+    for (let i = 0; i < pos.count; i++) corners.push(new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(photo[0].matrixWorld))
+    const centre = corners.reduce((a, v) => a.add(v), new THREE.Vector3()).multiplyScalar(1 / corners.length)
+    let normal = new THREE.Vector3().subVectors(corners[1], corners[0]).cross(new THREE.Vector3().subVectors(corners[2], corners[0])).normalize()
+    // the back is the side the stand sticks out of (the frame's points reach furthest that way)
+    const woodPts = []
+    for (const w of wood) { const a = w.geometry.attributes.position; for (let i = 0; i < a.count; i++) woodPts.push(new THREE.Vector3().fromBufferAttribute(a, i).applyMatrix4(w.matrixWorld)) }
+    const depth = (v) => v.clone().sub(centre).dot(normal)
+    const far = woodPts.reduce((best, v) => (Math.abs(depth(v)) > Math.abs(best) ? depth(v) : best), 0)
+    if (far < 0) normal.negate()
+    // the back panel: look at the frame from behind at a grid of points and take the usual depth where the wood is hit
+    // (the stand sticks out further in a few places)
+    // up: the photo edge closest to straight up
+    const edges = [0, 1, 2, 3].map((i) => new THREE.Vector3().subVectors(corners[(i + 1) % 4], corners[i]))
+    const upEdge = edges.reduce((best, e) => (Math.abs(e.clone().normalize().y) > Math.abs(best.clone().normalize().y) ? e : best))
+    const height = upEdge.length(), width = edges.find((e) => e !== upEdge && Math.abs(e.clone().normalize().y) < 0.7)?.length() || height * 0.75
+    const up = upEdge.clone().normalize(); if (up.y < 0) up.negate()
+    up.addScaledVector(normal, -up.dot(normal)).normalize()
+    const side = new THREE.Vector3().crossVectors(up, normal)
+    const probe = new THREE.Raycaster(), hits = []
+    const far2 = Math.max(0.05, Math.abs(far) * 3)
+    for (let i = -2; i <= 2; i++) for (let k = -2; k <= 2; k++) {
+        const from = centre.clone().addScaledVector(side, i * width * 0.15).addScaledVector(up, k * height * 0.15).addScaledVector(normal, far2)
+        probe.set(from, normal.clone().negate())
+        const hit = probe.intersectObjects(wood, false)[0]
+        if (hit) hits.push(far2 - hit.distance)
+    }
+    hits.sort((a, b) => a - b)
+    const backAt = hits.length ? hits[Math.floor(hits.length / 2)] : 0.005
+
+    // a pivot in the frame's own parent (no moves yet), holding the photo, the frame and the writing on the back
+    const pivot = new THREE.Group()
+    pivot.name = 'holdFrame'
+    pivot.matrixAutoUpdate = false
+    parent.add(pivot)
+    for (const m of [...photo, ...wood]) pivot.add(m)       // (the pivot is where the parent is, so nothing moves)
+    const right = new THREE.Vector3().crossVectors(up, normal)
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(width * 0.95, width * 0.95),
+        new THREE.MeshBasicMaterial({ map: frameBackTexture(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }))
+    back.position.copy(centre).addScaledVector(normal, backAt + 0.0006).addScaledVector(up, height * 0.08)
+    back.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, up, normal))   // facing out of the back, reading the right way round
+    back.renderOrder = 2
+    pivot.updateMatrixWorld(true)
+    pivot.attach(back)
+
+    holdFrame.pivot = pivot
+    holdFrame.meshes = [...photo, ...wood]
+    holdFrame.rest = { centre, normal, up, right, height }
+}
+
+// is the mouse on the frame? (the ray from pickUnderMouse)
+function frameUnderMouse() {
+    if (!holdFrame.pivot) return false
+    return raycaster.intersectObjects(holdFrame.meshes, false).length > 0
+}
+
+window.addEventListener('mousedown', (event) => {
+    if (event.button !== 0 || !frameHoldable() || holdFrame.held) return
+    mouse.x = event.clientX / sizes.width * 2 - 1
+    mouse.y = -(event.clientY / sizes.height) * 2 + 1
+    raycaster.setFromCamera(mouse, camera)
+    if (!frameUnderMouse()) return
+    holdFrame.held = true
+    suppressClickUntil = performance.now() + 100000   // (cleared on release) - holding it is not a click on the cabinet
+})
+function releaseFrame() {
+    if (!holdFrame.held) return
+    holdFrame.held = false
+    suppressClickUntil = performance.now() + 250
+}
+window.addEventListener('mouseup', (event) => { if (event.button === 0) releaseFrame() })
+window.addEventListener('blur', releaseFrame)
+
+const _hfBasis = new THREE.Matrix4(), _hfRest = new THREE.Matrix4(), _hfQ = new THREE.Quaternion(), _hfTo = new THREE.Vector3(), _hfUp = new THREE.Vector3(), _hfRight = new THREE.Vector3(), _hfTilt = new THREE.Quaternion()
+function updateHoldFrame(dt) {
+    const f = holdFrame
+    if (!f.pivot) return
+    if (f.held && !frameHoldable()) releaseFrame()          // the music stopped, first-person started...
+    const goal = f.held ? 1 : 0
+    const speed = 1 / (f.held ? HOLD_FRAME.liftTime : HOLD_FRAME.dropTime)
+    f.t = goal > f.t ? Math.min(goal, f.t + dt * speed) : Math.max(goal, f.t - dt * speed)
+    if (f.t === 0 && f.restApplied) return
+    const e = f.t < 0.5 ? 4 * f.t * f.t * f.t : 1 - Math.pow(-2 * f.t + 2, 3) / 2   // ease in-out
+    const r = f.rest
+
+    // where it goes: toward the camera, big enough to read, with its back to you and standing up straight
+    const cam = camera.position
+    const dist = cam.distanceTo(r.centre)
+    const want = Math.min(dist * 0.85, r.height / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)) / HOLD_FRAME.fill)
+    _hfTo.subVectors(r.centre, cam).normalize()
+    const target = cam.clone().addScaledVector(_hfTo, want)
+    const backDir = _hfTo.clone().negate()                    // the back looks at the camera
+    _hfUp.set(0, 1, 0).addScaledVector(backDir, -backDir.y).normalize()
+    _hfRight.crossVectors(_hfUp, backDir)
+    _hfBasis.makeBasis(_hfRight, _hfUp, backDir)
+    _hfRest.makeBasis(r.right, r.up, r.normal)
+    _hfQ.setFromRotationMatrix(_hfBasis.multiply(_hfRest.transpose()))
+    _hfTilt.setFromAxisAngle(_hfRight, -HOLD_FRAME.tilt)
+    _hfQ.premultiply(_hfTilt)
+
+    f.q.identity().slerp(_hfQ, e)
+    f.p.copy(r.centre).lerp(target, e)
+    f.p.y += Math.sin(Math.PI * e) * HOLD_FRAME.hop
+    // world move = go to p, turn by q, around the frame's middle. The pivot sits in the cabinet's (mirrored) space.
+    const move = new THREE.Matrix4().compose(f.p, f.q, new THREE.Vector3(1, 1, 1)).multiply(new THREE.Matrix4().makeTranslation(-r.centre.x, -r.centre.y, -r.centre.z))
+    const parentWorld = f.pivot.parent.matrixWorld
+    f.pivot.matrix.copy(f.cabInv.copy(parentWorld).invert().multiply(move).multiply(parentWorld))
+    f.pivot.matrixWorldNeedsUpdate = true
+    f.restApplied = f.t === 0
+}
+
 // The wind outside plays while the window is open - but not over a playing cassette.
 // (checked every frame, so pausing the tape or ejecting it brings the wind back, and loading one hides it)
 function updateWind() {
@@ -2592,7 +2760,7 @@ function updateDoorTwo() {
 // =====================================================================
 const GRASS = {
     file: './objects/touchgrass.glb',
-    sky: './images/sky.png',
+    sky: './images/sky.jpg',
     // The .glb was saved WITHOUT a camera, so the view is set here: [x, y, z] in the grass file's own coordinates.
     // (worked out from the screenshot you sent: this view matches it)
     camera: { position: [45.591, 0.637, 35.303], lookAt: [42.019, 0.019, 31.859], fov: 61.25 },
@@ -2628,7 +2796,21 @@ function loadGrassWorld() {
         grassWorld = Object.assign(world, { active: false, shownAt: 0 })
         // the door on the grass leads back home (it plays its own opening + fade to white first)
         grassWorld.onLeaveStart = () => { try { sfx.doorOpen.currentTime = 0; sfx.doorOpen.play().catch(() => {}) } catch (e) {} }
-        grassWorld.onLeave = () => { location.href = location.pathname }
+        // the door on the grass is pink too: the same recolouring as the pink door at home
+        try {
+            if (grassWorld.exitDoor) grassWorld.exitDoor.traverse((o) => {
+                if (!o.isMesh) return
+                const recolour = (material) => {
+                    if (!material.map || !material.map.image) return material
+                    const copy = material.clone()
+                    copy.map = recolouredTexture(material.map, DOOR2)
+                    copy.needsUpdate = true
+                    return copy
+                }
+                o.material = Array.isArray(o.material) ? o.material.map(recolour) : recolour(o.material)
+            })
+        } catch (e) { console.warn('[grass door] could not recolour', e) }
+        grassWorld.onLeave = () => { if (walkPref.get() || (grassWorld.walking && grassWorld.walking())) carryWalk.set(); location.href = location.pathname }
         return grassWorld
     })()
     grassPromise.catch((e) => { console.error('[grass] could not load', e); grassPromise = null })
@@ -2658,7 +2840,9 @@ function makeDarkDoorway(centre, out, width, height) {
     return group
 }
 
+let carryIntoGrass = false     // you went through the pink door while walking: keep walking on the grass
 function startDoorScene() {
+    carryIntoGrass = fpsMode
     if (fpsMode && freeCamExit) freeCamExit()
     state.leaving = true            // switches off hovering, picking up the head, etc. while this plays
     hoverCamera.reset()
@@ -2772,6 +2956,7 @@ const rotateAxisY = new THREE.Vector3(0, 1, 0)
 // all white: swap to the grass scene and clear the room's page furniture away
 function enterGrass() {
     doorScene = null
+    stopHome()                                    // the chat room has its own connection; nobody there shows up in the home room
     grassWorld.active = true
     grassWorld.shownAt = performance.now()
     renderer.outputEncoding = THREE.sRGBEncoding   // the grass pictures are shown exactly as painted
@@ -2802,13 +2987,15 @@ function startChat() {
     import('./chat.js').then((m) => {
         const chat = m.startChatWindows({
             url: chatServerUrl(),
-            onHome: () => { location.href = location.pathname },                       // HOME = back to the room
+            onHome: () => { if (walkPref.get() || (grassWorld && grassWorld.walking && grassWorld.walking())) carryWalk.set(); location.href = location.pathname },                       // HOME = back to the room
             onPeer: (name, colour, p) => grassWorld && grassWorld.setPeer(name, colour, p),   // other people walking on the grass
             onPeerRename: (from, to) => grassWorld && grassWorld.renamePeer(from, to),
             onPeersReset: () => grassWorld && grassWorld.clearPeers(),
             onSay: (name, colour, drawing) => grassWorld && grassWorld.say(name, colour, drawing),     // speech bubble over them
             onPeerSkin: (name, skin) => grassWorld && grassWorld.setPeerSkin(name, skin),             // what they drew themselves as
             onCharacter: (skin) => grassWorld && grassWorld.setMySkin(skin),                          // what you drew yourself as
+            onPeerFlags: (name, flags) => grassWorld && grassWorld.setPeerFlags && grassWorld.setPeerFlags(name, flags),   // admin colours / muted sign over them
+            onCharacterView: (open) => grassWorld && grassWorld.showFront && grassWorld.showFront(open),   // Character window open: the camera shows the front of your character
             onBackToWalk: () => grassWorld && grassWorld.resumeWalk && grassWorld.resumeWalk(),      // sent with Enter / SEND after Enter: walk on
         })
         chatWindows = chat
@@ -2816,6 +3003,13 @@ function startChat() {
             grassWorld.onUi = (hidden) => chat.setHidden(hidden)                         // walking (glasshead cheat) hides the windows
             grassWorld.onLocalPos = (p) => chat.sendPos(p)                               // ...and shows you to everybody in the chat
             grassWorld.onChatKey = () => chat.startTyping()                              // Enter while walking: type a message
+            if (carryIntoGrass) {                                                        // came through the door walking: walk on
+                carryIntoGrass = false
+                try { localStorage.setItem('gh-chat-character-on', '1') } catch (e) {}
+                chat.unlockCharacter()
+                grassWorld.startWalk()
+                grabMouseOnFirstInput(() => true)
+            }
         }
     }).catch((e) => console.error('[chat] could not start', e))
 }
@@ -3048,6 +3242,7 @@ let currentCursor = ''
 // the tapes and the back button (not the console body, the photo or the empty shelf).
 function pressableUnderMouse() {
     if (hoveredButton) return true
+    if (frameHoldable() && frameUnderMouse()) return true      // the photo on the cabinet can be picked up
     if (!hoveredWorld) return false
     if (state.cabinetOpen) return hoveredWorld.box === cabinetBox
     return true
@@ -3771,6 +3966,7 @@ function freeCamTyping(target) {
 
 function enterFreeCam() {
     if (freeCam.active) return
+    walkPref.set(true)
     if (state.cabinetOpen) closeCabinet()   // leave the cabinet close-up first
     freeCam.active = true
     fpsMode = true
@@ -3844,6 +4040,7 @@ window.addEventListener('keydown', (event) => {
         freeCam.typed = ''
         if (grassWorld && grassWorld.active) {   // on the grass: walk around there instead (and from now on the Character window is unlocked)
             grassWorld.startWalk()
+            walkPref.set(true)
             try { localStorage.setItem('gh-chat-character-on', '1') } catch (e) {}
             if (chatWindows) chatWindows.unlockCharacter()
             return
@@ -3876,7 +4073,7 @@ for (const type of ['mousedown', 'mouseup', 'click', 'dblclick', 'mousemove', 'p
 }
 window.addEventListener('keydown', (event) => {
     if (!freeCam.active) return
-    if (event.key === 'Escape') { exitFreeCam(); event.preventDefault(); event.stopPropagation(); return }
+    if (event.key === 'Escape') { walkPref.set(false); exitFreeCam(); event.preventDefault(); event.stopPropagation(); return }
     const key = event.code
     if (performance.now() < freeCam.ignoreKeysUntil) return
     if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight'].includes(key)) {
@@ -3890,7 +4087,7 @@ window.addEventListener('blur', () => freeCam.keys.clear())
 
 // pressing Esc releases the mouse capture (the browser eats that key), which also means "go back"
 document.addEventListener('pointerlockchange', () => {
-    if (freeCam.active && !document.pointerLockElement && freeCam.lockWasOn) exitFreeCam()
+    if (freeCam.active && !document.pointerLockElement && freeCam.lockWasOn) { walkPref.set(false); exitFreeCam() }
     freeCam.lockWasOn = Boolean(document.pointerLockElement)
 })
 
@@ -3938,6 +4135,108 @@ function freeCamCollide(pos, height) {
     if (pos.y + height > R.ceilingY) { pos.y = R.ceilingY - height; hitCeiling = true }
     return hitCeiling
 }
+
+// =====================================================================
+// 11d. OTHER PEOPLE IN THE HOME ROOM
+//   Visitors who are walking about in the room (first-person mode, "glasshead") show up to everybody who is looking at the room
+//   as see-through figures (40%) with no name. Nothing from the chat room reaches here.
+//   Walking mode also carries over: going through the pink door while walking = you walk on the grass; HOME / the grass door = you walk in the room again.
+// =====================================================================
+const HOME_FIGURE = { opacity: 0.4, height: 1.25 }      // how see-through, and how tall in room units (your eyes are at 1.15)
+const homeFigures = new Map()                            // id -> { group, model, target, yaw, targetYaw }
+let homePresence = null, homeLastSent = ''
+
+function homeFigureSet(id, p) {
+    let f = homeFigures.get(id)
+    if (!p) { if (f) { scene.remove(f.group); homeFigures.delete(id) } return }
+    if (!f) {
+        f = { group: new THREE.Group(), model: null, target: new THREE.Vector3(), yaw: p[3], targetYaw: p[3], fresh: true }
+        f.group.visible = false
+        scene.add(f.group)
+        homeFigures.set(id, f)
+        buildCharacter(null).then((model) => {
+            if (!homeFigures.has(id) || homeFigures.get(id) !== f) return
+            model.group.traverse((o) => {
+                if (!o.isMesh) return
+                for (const m of [].concat(o.material)) { m.transparent = true; m.opacity = HOME_FIGURE.opacity; m.needsUpdate = true }
+            })
+            const k = HOME_FIGURE.height / model.height
+            model.group.scale.setScalar(k)
+            f.model = model; f.group.add(model.group)
+        }).catch((e) => console.warn('[home] figure', e))
+    }
+    f.target.set(p[0], p[1], p[2]); f.targetYaw = p[3]
+    if (f.fresh) { f.group.position.copy(f.target); f.yaw = p[3]; f.fresh = false; f.group.visible = true }
+}
+function updateHomeFigures(dt) {
+    for (const f of homeFigures.values()) {
+        const before = f.group.position.clone()
+        f.group.position.lerp(f.target, Math.min(1, dt * 10))
+        let d = f.targetYaw - f.yaw; d = Math.atan2(Math.sin(d), Math.cos(d))
+        f.yaw += d * Math.min(1, dt * 10)
+        f.group.rotation.y = f.yaw
+        const speed = dt > 0 ? Math.hypot(f.group.position.x - before.x, f.group.position.z - before.z) / dt : 0
+        if (f.model) f.model.update(dt, { speed: speed / (HOME_FIGURE.height / 1.7), airborne: false })
+    }
+}
+function startHome() {
+    if (homePresence || (grassWorld && grassWorld.active)) return
+    homePresence = startHomePresence({
+        url: chatServerUrl(),
+        onAll: (list) => { for (const id of [...homeFigures.keys()]) homeFigureSet(id, null); for (const e of list) homeFigureSet(e.id, e.p) },
+        onMove: (id, p) => homeFigureSet(id, p),
+        onGone: (id) => homeFigureSet(id, null),
+    })
+}
+function stopHome() {
+    if (homePresence) { homePresence.stop(); homePresence = null }
+    for (const id of [...homeFigures.keys()]) homeFigureSet(id, null)
+}
+// tell the others where you are (only while you are walking about; null = you stopped)
+function sendHomePos() {
+    if (!homePresence) return
+    const text = freeCam.active ? [freeCam.pos.x, freeCam.pos.y, freeCam.pos.z, freeCam.yaw].map((v) => v.toFixed(3)).join() : ''
+    if (text === homeLastSent) return
+    homeLastSent = text
+    homePresence.sendPos(freeCam.active ? [freeCam.pos.x, freeCam.pos.y, freeCam.pos.z, freeCam.yaw] : null)
+}
+// show up in the room a few seconds after it has loaded (a page that fails to reach the chat server just has no visitors)
+setTimeout(startHome, 3000)
+
+// A page can only capture the mouse right after you press something. After the room reloads (HOME / the grass door) the first key you press
+// (W A S D, a letter, Space...) or the first click does it - so you can just start walking. (Esc does not count: it is what lets go of the mouse.)
+function grabMouseOnFirstInput(stillWanted) {
+    const go = (event) => {
+        if (event.type === 'keydown' && event.key === 'Escape') return
+        window.removeEventListener('keydown', go, true); window.removeEventListener('pointerdown', go, true)
+        if (stillWanted() && !document.pointerLockElement) try { canvas.requestPointerLock() } catch (e) {}
+    }
+    window.addEventListener('keydown', go, true)
+    window.addEventListener('pointerdown', go, true)
+}
+
+// walking carried over from the other side (set by HOME / the grass door, or by the pink door below)
+const PREF_KEY = 'gh-walk-pref'      // "I walk about" - set when you start walking anywhere, cleared when you press Esc to stop in the room
+const walkPref = {
+    get() { try { return sessionStorage.getItem(PREF_KEY) === '1' } catch (e) { return false } },
+    set(on) { try { if (on) sessionStorage.setItem(PREF_KEY, '1'); else sessionStorage.removeItem(PREF_KEY) } catch (e) {} },
+}
+const CARRY_KEY = 'gh-carry-walk'
+const carryWalk = {
+    set() { try { sessionStorage.setItem(CARRY_KEY, '1') } catch (e) {} },
+    take() { try { const v = sessionStorage.getItem(CARRY_KEY); sessionStorage.removeItem(CARRY_KEY); return v === '1' } catch (e) { return false } },
+}
+if (carryWalk.take()) {
+    // back home from the grass: start walking in the room once it has loaded
+    const wait = setInterval(() => {
+        if (!loadingFinished || performance.now() < 2500) return
+        clearInterval(wait)
+        enterFreeCam()
+        // (the browser only lets a page capture the mouse after a click: the first click does it)
+        grabMouseOnFirstInput(() => freeCam.active)
+    }, 200)
+}
+
 
 function updateFreeCam(dt) {
     if (!freeCam.active) return
@@ -4038,10 +4337,13 @@ function animate() {
 
     updateHeadPhysics(dt)
     if (!doorScene) updateHover(dt)
+    updateHoldFrame(dt)
     updateWind()
     updateSpeakers(dt)
     updateDoorTwo()
     if (!doorScene) updateFreeCam(dt)
+    updateHomeFigures(dt)
+    sendHomePos()
     updateDoorScene()
     renderer.render(scene, camera)
     updateTapeWindow()
