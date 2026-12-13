@@ -428,11 +428,37 @@ const textMaterial = new THREE.MeshBasicMaterial({ color: 'white', wireframe: tr
 
 const textureTask = startLoadTask('tv picture', 400000)
 const tvPictureTexture = new THREE.TextureLoader().load(
-    './imges/london.jpg', textureTask.finish, undefined, (e) => textureTask.onError(e))
-tvPictureTexture.repeat.set(4, 4)
-tvPictureTexture.offset.set(-1.5, 0.05)
-tvPictureTexture.center.set(0.5, 0.5)
-tvPictureTexture.rotation = -1.57
+    './imges/glasshead-youtube.jpg', textureTask.finish, undefined, (e) => textureTask.onError(e))
+tvPictureTexture.encoding = THREE.sRGBEncoding
+
+// TV picture: the screen's own UVs point into an old shared texture, so give the screen fresh UVs that span it edge to edge
+// (left->right, bottom->top as seen from the front) and crop the picture to fill it without stretching.
+// which part of the picture is trimmed when it is wider than the screen: 0 = trim only the right side, 0.5 = trim both sides evenly.
+// Kept near the left so the channel icon stays on screen.
+const TV_PICTURE_SLIDE = 0.1
+function fitPictureToScreen(screenObj, texture) {
+    screenObj.traverse((o) => {
+        if (!o.isMesh) return
+        const g = o.geometry, pos = g.attributes.position
+        g.computeBoundingBox()
+        const b = g.boundingBox, w = b.max.x - b.min.x, h = b.max.y - b.min.y
+        const uv = new Float32Array(pos.count * 2)
+        for (let i = 0; i < pos.count; i++) {
+            uv[i * 2] = (pos.getX(i) - b.min.x) / w
+            uv[i * 2 + 1] = (pos.getY(i) - b.min.y) / h
+        }
+        g.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
+        const crop = () => {
+            const im = texture.image
+            if (!im || !im.width) return
+            const screenAspect = w / h, picAspect = im.width / im.height
+            texture.repeat.set(1, 1); texture.offset.set(0, 0)
+            if (picAspect > screenAspect) { texture.repeat.x = screenAspect / picAspect; texture.offset.x = (1 - texture.repeat.x) * TV_PICTURE_SLIDE }
+            else { texture.repeat.y = picAspect / screenAspect; texture.offset.y = (1 - texture.repeat.y) / 2 }
+        }
+        ;(function wait() { if (texture.image && texture.image.width) crop(); else setTimeout(wait, 200) })()   // the picture may still be loading
+    })
+}
 const tvPictureMaterial = new THREE.MeshBasicMaterial({ map: tvPictureTexture, lightMapIntensity: 0 })
 
 // ---- floating title text that follows the mouse ----
@@ -688,11 +714,33 @@ HEADS.forEach((entry, i) => {
 })
 
 // ---- TV ----
+// TV "back" button: red letters with a thick black outline so they stand out from the picture
+// (black copies of the letters pushed around the real ones in the letters' own plane).
+const BACK_TEXT_COLOR = 'red'
+function outlineBackText(mesh, outline) {
+    mesh.material = mesh.material.clone()
+    mesh.material.color.set(BACK_TEXT_COLOR)
+    mesh.material.polygonOffset = true
+    mesh.material.polygonOffsetFactor = -2
+    mesh.material.polygonOffsetUnits = -2
+    const black = new THREE.MeshBasicMaterial({ color: 'black' })
+    for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2
+        const copy = new THREE.Mesh(mesh.geometry, black)
+        copy.position.set(Math.cos(a) * outline, 0, Math.sin(a) * outline)   // letters lie in the local x/z plane
+        copy.raycast = () => {}
+        mesh.add(copy)
+    }
+}
+
 let tv, tvScreen, tvBackButton, tvBorder, tvLogo
 loadModel('tv', './objects/TV.gltf', 1463863, (gltf) => {
     tv = gltf.scene
     tvScreen     = tv.getObjectByName('TVSCREEN')
+    fitPictureToScreen(tvScreen, tvPictureTexture)
     tvBackButton = tv.getObjectByName('back')
+    outlineBackText(tvBackButton, 0.04)
+    tvBackButton.position.add(new THREE.Vector3(-0.046, 0.062, 0.012))   // top-left corner of the TV: half on the screen, half on the frame
     tvBorder     = tv.getObjectByName('glassheadborder')
     tvLogo       = tv.getObjectByName('glassheadtext')
 
@@ -2542,8 +2590,8 @@ function toggleTV() {
     state.tvOn = !state.tvOn
 
     if (state.tvOn) {
-        tvBox.position.set(1.07586, 0.737, -1.43013)   // now acts as the back button
-        tvBox.scale.set(0.2, 0.2, 0.1)
+        tvBox.position.set(1.0299, 0.799, -1.4181)   // now acts as the back button (over the letters)
+        tvBox.scale.set(0.2, 0.1, 0.1)
         tvBackButton.visible = true
         tvLogo.visible = true
         tvBorder.visible = true
@@ -2783,7 +2831,7 @@ function updateHover(dt) {
     // highlight the model parts that act as buttons
     if (state.doorOpen && shirt)    shirt.material.color.set(hoveredButton?.box === shirtBox ? 'yellow' : 'green')
     if (state.tvOn && tvBorder)     tvBorder.material.color.set(hoveredButton?.box === youtubeButtonBox ? 'green' : 'red')
-    if (state.tvOn && tvBackButton) tvBackButton.material.color.set(hoveredWorld?.box === tvBox ? 'green' : 'red')
+    if (state.tvOn && tvBackButton) tvBackButton.material.color.set(hoveredWorld?.box === tvBox ? '#37e04a' : BACK_TEXT_COLOR)
     if (state.cabinetOpen && cabinetBackButton) {
         cabinetBackButton.material.color.set(hoveredWorld?.box === cabinetBox ? 'green' : 'red')
     }

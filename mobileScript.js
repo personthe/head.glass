@@ -271,16 +271,37 @@ var video = document.getElementById( 'video' );
 
 
 const videoTask = startLoadTask('tv picture', 400000);
-const videoTex = new THREE.TextureLoader().load( './imges/london.jpg', videoTask.finish, undefined, (e) => videoTask.onError(e) );
-const num = 4;
+const videoTex = new THREE.TextureLoader().load( './imges/glasshead-youtube.jpg', videoTask.finish, undefined, (e) => videoTask.onError(e) );
 
-videoTex.repeat.x = num
-videoTex.repeat.y = num
-videoTex.offset.x = -1.5
-videoTex.offset.y = .050
-videoTex.center.x = .5
-videoTex.center.y = .5
-videoTex.rotation = -1.57
+// TV picture: the screen's own UVs point into an old shared texture, so give the screen fresh UVs that span it edge to edge
+// (left->right, bottom->top as seen from the front) and crop the picture to fill it without stretching.
+// which part of the picture is trimmed when it is wider than the screen: 0 = trim only the right side, 0.5 = trim both sides evenly.
+// Kept near the left so the channel icon stays on screen.
+const TV_PICTURE_SLIDE = 0.1
+function fitPictureToScreen(screenObj, texture) {
+    screenObj.traverse((o) => {
+        if (!o.isMesh) return
+        const g = o.geometry, pos = g.attributes.position
+        g.computeBoundingBox()
+        const b = g.boundingBox, w = b.max.x - b.min.x, h = b.max.y - b.min.y
+        const uv = new Float32Array(pos.count * 2)
+        for (let i = 0; i < pos.count; i++) {
+            uv[i * 2] = (pos.getX(i) - b.min.x) / w
+            uv[i * 2 + 1] = (pos.getY(i) - b.min.y) / h
+        }
+        g.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
+        const crop = () => {
+            const im = texture.image
+            if (!im || !im.width) return
+            const screenAspect = w / h, picAspect = im.width / im.height
+            texture.repeat.set(1, 1); texture.offset.set(0, 0)
+            if (picAspect > screenAspect) { texture.repeat.x = screenAspect / picAspect; texture.offset.x = (1 - texture.repeat.x) * TV_PICTURE_SLIDE }
+            else { texture.repeat.y = picAspect / screenAspect; texture.offset.y = (1 - texture.repeat.y) / 2 }
+        }
+        ;(function wait() { if (texture.image && texture.image.width) crop(); else setTimeout(wait, 200) })()   // the picture may still be loading
+    })
+}
+
 
 
 
@@ -460,14 +481,35 @@ HEADS.forEach(function(entry, i){
 let TV;
 let screen;
 let backTV;
+// TV "back" button: red letters with a thick black outline so they stand out from the picture
+// (black copies of the letters pushed around the real ones in the letters' own plane).
+const BACK_TEXT_COLOR = 'red'
+function outlineBackText(mesh, outline) {
+    mesh.material = mesh.material.clone()
+    mesh.material.color.set(BACK_TEXT_COLOR)
+    mesh.material.polygonOffset = true
+    mesh.material.polygonOffsetFactor = -2
+    mesh.material.polygonOffsetUnits = -2
+    const black = new THREE.MeshBasicMaterial({ color: 'black' })
+    for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2
+        const copy = new THREE.Mesh(mesh.geometry, black)
+        copy.position.set(Math.cos(a) * outline, 0, Math.sin(a) * outline)   // letters lie in the local x/z plane
+        copy.raycast = () => {}
+        mesh.add(copy)
+    }
+}
 let glassheadborder
 let glassheadtext
 
 loadModel('tv', './objects/mobileTV.gltf', 634458, function(glb){
     TV = glb.scene;
     screen = TV.getObjectByName("TVSCREEN");
+    fitPictureToScreen(screen, videoTex);
 
     backTV = TV.getObjectByName("back");
+    outlineBackText(backTV, 0.18)
+    backTV.position.y += 0.023   // top-left corner of the TV: half on the screen, half on the frame
     backTV.visible = false
 
     glassheadborder = TV.getObjectByName("glassheadborder");
@@ -799,7 +841,7 @@ window.addEventListener('mousemove', (event) =>{
                         }
                         })
                         enableCode()
-                        tvBox.position.set(.5,.49,-.58)
+                        tvBox.position.set(.5,.513,-.58)
                         tvBox.scale.set(.2,.2,.1)
                         if(backTV)backTV.visible = true
                         glassheadtext.visible = true
