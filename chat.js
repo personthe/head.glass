@@ -364,7 +364,10 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         if (!url) return showName('The chat server is not switched on yet.')
         try { if (ws) { ws.onclose = null; ws.close() } } catch (e) {}
         let opened = false
-        try { ws = new WebSocket(url) } catch (e) { return showName('Could not reach the chat server.') }
+        // this browser's own number (made up once): a phone and a computer on the same wifi count as two different people
+        let device = null
+        try { device = localStorage.getItem('gh-chat-device'); if (!device) { device = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => (b % 36).toString(36)).join(''); localStorage.setItem('gh-chat-device', device) } } catch (e) { device = null }
+        try { ws = new WebSocket(device ? url + (url.includes('?') ? '&' : '?') + 'd=' + device : url) } catch (e) { return showName('Could not reach the chat server.') }
         ws.onopen = () => { opened = true; isAdmin = false }
         ws.onclose = () => {
             if (!alive || banned) return
