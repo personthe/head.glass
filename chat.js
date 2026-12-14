@@ -420,7 +420,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         return before
     }
     function handle(m) {
-        if (m.t === 'banned') { showBanned(m.msg); return }
+        if (m.t === 'banned' || m.t === 'replaced') { showBanned(m.msg); return }
         if (m.t === 'a-ok') { if (m.token) { try { localStorage.setItem(ADMIN_KEY, m.token) } catch (e) {} } isAdmin = true; if (myTab) myTab.classList.add('adm'); renderAdmin(); return }
         if (m.t === 'a-bad') { try { localStorage.removeItem(ADMIN_KEY) } catch (e) {} return }
         if (m.t === 'a-out') { try { localStorage.removeItem(ADMIN_KEY) } catch (e) {} isAdmin = false; adminPass = null; aState = null; if (myTab) myTab.classList.remove('adm'); renderAdmin(); return }

@@ -2786,6 +2786,8 @@ document.body.appendChild(whiteFade)
 let doorScene = null     // the room-side cutscene while it runs
 let grassWorld = null    // { scene, camera, active, shownAt } once the grass file has loaded
 let grassPromise = null
+// head.glass/chat is this same page (public path /chat, see vite.config.js): it opens straight on the grass, no door scene
+const CHAT_PAGE = !!window.__GH_CHAT_PAGE
 
 // loads the grass world once (public/grassWorld.js: the dreamy look, swaying grass, rippling water, walking).
 function loadGrassWorld() {
@@ -2810,7 +2812,7 @@ function loadGrassWorld() {
                 o.material = Array.isArray(o.material) ? o.material.map(recolour) : recolour(o.material)
             })
         } catch (e) { console.warn('[grass door] could not recolour', e) }
-        grassWorld.onLeave = () => { if (walkPref.get() || (grassWorld.walking && grassWorld.walking())) carryWalk.set(); location.href = location.pathname }
+        grassWorld.onLeave = () => { if (walkPref.get() || (grassWorld.walking && grassWorld.walking())) carryWalk.set(); location.href = '/' }
         return grassWorld
     })()
     grassPromise.catch((e) => { console.error('[grass] could not load', e); grassPromise = null })
@@ -2956,6 +2958,7 @@ const rotateAxisY = new THREE.Vector3(0, 1, 0)
 // all white: swap to the grass scene and clear the room's page furniture away
 function enterGrass() {
     doorScene = null
+    if (!CHAT_PAGE) { try { history.pushState({ chat: 1 }, '', '/chat') } catch (e) {} }   // the address bar says head.glass/chat from here on
     stopHome()                                    // the chat room has its own connection; nobody there shows up in the home room
     grassWorld.active = true
     grassWorld.shownAt = performance.now()
@@ -2987,7 +2990,7 @@ function startChat() {
     import('./chat.js').then((m) => {
         const chat = m.startChatWindows({
             url: chatServerUrl(),
-            onHome: () => { if (walkPref.get() || (grassWorld && grassWorld.walking && grassWorld.walking())) carryWalk.set(); location.href = location.pathname },                       // HOME = back to the room
+            onHome: () => { if (walkPref.get() || (grassWorld && grassWorld.walking && grassWorld.walking())) carryWalk.set(); location.href = '/' },                       // HOME = back to the room
             onPeer: (name, colour, p) => grassWorld && grassWorld.setPeer(name, colour, p),   // other people walking on the grass
             onPeerRename: (from, to) => grassWorld && grassWorld.renamePeer(from, to),
             onPeersReset: () => grassWorld && grassWorld.clearPeers(),
@@ -4184,7 +4187,7 @@ function updateHomeFigures(dt) {
     }
 }
 function startHome() {
-    if (homePresence || (grassWorld && grassWorld.active)) return
+    if (CHAT_PAGE || homePresence || (grassWorld && grassWorld.active)) return
     homePresence = startHomePresence({
         url: chatServerUrl(),
         onAll: (list) => { for (const id of [...homeFigures.keys()]) homeFigureSet(id, null); for (const e of list) homeFigureSet(e.id, e.p) },
@@ -4230,7 +4233,10 @@ const carryWalk = {
     set() { try { sessionStorage.setItem(CARRY_KEY, '1') } catch (e) {} },
     take() { try { const v = sessionStorage.getItem(CARRY_KEY); sessionStorage.removeItem(CARRY_KEY); return v === '1' } catch (e) { return false } },
 }
-if (carryWalk.take()) {
+window.addEventListener('popstate', () => location.reload())     // Back from /chat: the room again
+const carriedWalk = carryWalk.take()
+if (carriedWalk && CHAT_PAGE) carryIntoGrass = true
+else if (carriedWalk) {
     // back home from the grass: start walking in the room once it has loaded
     const wait = setInterval(() => {
         if (!loadingFinished || performance.now() < 2500) return
@@ -4241,6 +4247,25 @@ if (carryWalk.take()) {
     }, 200)
 }
 
+// /chat: straight onto the grass as soon as the page has loaded (white first, so the room never shows)
+if (CHAT_PAGE) {
+    whiteFade.style.opacity = '1'
+    if (walkPref.get()) carryIntoGrass = true
+    const waitChat = setInterval(() => {
+        if (!loadingFinished) return
+        clearInterval(waitChat)
+        loadGrassWorld().then(() => enterGrass()).catch((e) => { console.error('[chat page] the grass could not be shown', e); location.href = '/' })
+    }, 150)
+} else {
+    // The pink door was laggy because the big grass file was only fetched and built when you clicked it. Now it is done quietly a few
+    // seconds after the room has loaded, while nothing is going on, so the door only has to swing open.
+    const waitGrass = setInterval(() => {
+        if (!loadingFinished || performance.now() < 5000) return
+        clearInterval(waitGrass)
+        const go = () => { if (!grassPromise && !state.leaving) loadGrassWorld().then(() => import('./chat.js')).catch(() => {}) }
+        if (window.requestIdleCallback) requestIdleCallback(go, { timeout: 8000 }); else setTimeout(go, 3000)
+    }, 500)
+}
 
 function updateFreeCam(dt) {
     if (!freeCam.active) return
