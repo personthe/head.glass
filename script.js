@@ -4017,7 +4017,7 @@ function enterFreeCam() {
 
     document.body.classList.add('freecam')
     showCrosshair(true)
-    try { canvas.requestPointerLock?.() } catch (e) { /* fall back to drag-to-look */ }
+    lockLookPointer()                            // (raw mouse when possible; if it fails: drag to look)
 }
 
 function exitFreeCam() {
@@ -4077,10 +4077,18 @@ function centreEvent(event) {
     Object.defineProperty(event, 'pageX', { value: sizes.width / 2 })
     Object.defineProperty(event, 'pageY', { value: sizes.height / 2 })
 }
-for (const type of ['mousedown', 'mouseup', 'click', 'dblclick', 'mousemove', 'pointerdown', 'pointerup', 'pointermove']) {
+function lockLookPointer() {
+    try {
+        const r = canvas.requestPointerLock({ unadjustedMovement: true })
+        if (r && r.catch) r.catch(() => { try { canvas.requestPointerLock() } catch (e) {} })
+    } catch (e) { try { canvas.requestPointerLock() } catch (e2) {} }
+}
+let rawLookAt = 0      // 'pointerrawupdate' = the mouse moved, right now (not once per drawn frame): less delay; mousemove is the fallback
+for (const type of ['mousedown', 'mouseup', 'click', 'dblclick', 'mousemove', 'pointerrawupdate', 'pointerdown', 'pointerup', 'pointermove']) {
     window.addEventListener(type, (event) => {
         if (!freeCam.active) return
-        if (type === 'mousemove' && (document.pointerLockElement || freeCam.dragging)) {
+        if (type === 'pointerrawupdate') rawLookAt = performance.now()
+        if ((type === 'pointerrawupdate' || (type === 'mousemove' && performance.now() - rawLookAt > 150)) && (document.pointerLockElement || freeCam.dragging)) {
             freeCam.yaw -= event.movementX * FREE_CAM.lookSpeed
             freeCam.pitch -= event.movementY * FREE_CAM.lookSpeed
             freeCam.pitch = Math.max(-1.55, Math.min(1.55, freeCam.pitch))
@@ -4161,7 +4169,7 @@ function freeCamCollide(pos, height) {
 //   as see-through figures (40%) with no name. Nothing from the chat room reaches here.
 //   Walking mode also carries over: going through the pink door while walking = you walk on the grass; HOME / the grass door = you walk in the room again.
 // =====================================================================
-const HOME_FIGURE = { opacity: 0.4, height: 1.125 }      // how see-through, and how tall in room units (your eyes are at 1.15)
+const HOME_FIGURE = { opacity: 0.4, height: 0.956 }      // how see-through, and how tall in room units (your eyes are at 1.15)
 const homeFigures = new Map()                            // id -> { group, model, target, yaw, targetYaw }
 let homePresence = null, homeLastSent = ''
 
@@ -4228,7 +4236,7 @@ function grabMouseOnFirstInput(stillWanted) {
     const go = (event) => {
         if (event.type === 'keydown' && event.key === 'Escape') return
         window.removeEventListener('keydown', go, true); window.removeEventListener('pointerdown', go, true)
-        if (stillWanted() && !document.pointerLockElement) try { canvas.requestPointerLock() } catch (e) {}
+        if (stillWanted() && !document.pointerLockElement) lockLookPointer()
     }
     window.addEventListener('keydown', go, true)
     window.addEventListener('pointerdown', go, true)

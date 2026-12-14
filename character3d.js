@@ -143,8 +143,12 @@ export async function buildCharacter(skin) {
             c.getContext('2d').drawImage(old, HAIR_OFFSET[0], HAIR_OFFSET[1]); img[side].hair = c
         }
     }
+    // the hair box may have been made bigger (each side, top, bottom): its pictures are bigger and the box starts further out from the head
+    const hb = Array.isArray(skin.hairBox) && skin.hairBox.length === 3 ? skin.hairBox.map((n) => Math.max(0, Math.round(Number(n)) || 0)) : [0, 0, 0]
+    const hairOff = [HAIR_OFFSET[0] + hb[0], HAIR_OFFSET[1] + hb[1]]
+    const sizeOf = (p, side) => (p === 'hair' && img[side].hair ? [img[side].hair.width, img[side].hair.height] : PART_SIZES[p])
     const box = { front: {}, back: {} }
-    for (const side of ['front', 'back']) for (const p of parts) box[side][p] = img[side][p] ? inkBox(img[side][p], ...PART_SIZES[p]) : null
+    for (const side of ['front', 'back']) for (const p of parts) box[side][p] = img[side][p] ? inkBox(img[side][p], ...sizeOf(p, side)) : null
     const fb = (p) => box.front[p] || box.back[p]        // the size of a part, from whichever side has ink
 
     // body measurements (in little pixels) from the drawing
@@ -202,7 +206,7 @@ export async function buildCharacter(skin) {
         if (!im || !hb || !b) continue
         // the hair box sits over the head box (see HAIR_OFFSET): the head's anchor point, in the hair picture
         const [hx, hy] = headAnchor(side, b)
-        hairGroup.add(sidePlane(im, PART_SIZES.hair, hx + HAIR_OFFSET[0], hy + HAIR_OFFSET[1], side === 'back', 0.007, null, 4))   // in front of the face / behind the back of the head
+        hairGroup.add(sidePlane(im, [im.width, im.height], hx + hairOff[0], hy + hairOff[1], side === 'back', 0.007, null, 4))   // in front of the face / behind the back of the head
     }
     // arms: from the shoulders, the hand end outwards; they hang down a bit and swing
     for (const [p, x, dir] of [['armR', shoulderX, 1], ['armL', -shoulderX, -1]]) {

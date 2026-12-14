@@ -89,6 +89,9 @@ button{font:inherit;color:#222}
 .charstage{position:relative;flex:1;min-height:0;overflow:hidden;border:1px solid #ddd;border-radius:6px;background:#fbfbf8}
 .charbox{position:absolute;display:block;border:2px solid #8a8ab8;border-radius:3px;box-sizing:content-box;margin:-2px 0 0 -2px;background:#fff repeating-linear-gradient(to right,transparent 0 calc(var(--z)*4 - 1px),#e3e7f2 calc(var(--z)*4 - 1px) calc(var(--z)*4)),repeating-linear-gradient(to bottom,#fff 0 calc(var(--z)*4 - 1px),#e3e7f2 calc(var(--z)*4 - 1px) calc(var(--z)*4));touch-action:none}
 .charbox.hairbox{border-style:dashed;border-color:#b8a8d8}
+.hairh{position:absolute;z-index:6;background:rgba(138,122,184,.28);border-radius:4px;touch-action:none}
+.hairh:hover,.hairh.on{background:rgba(138,122,184,.6)}
+.hairh.hx{cursor:ew-resize;width:9px}.hairh.hy{cursor:ns-resize;height:9px}
 .charbox.zoomed{overflow:hidden}
 .charbox.zoomed .charlabel{display:none}
 .charbox .zoombadge{position:absolute;left:3px;bottom:3px;z-index:5;padding:0 5px;border-radius:8px;background:rgba(40,40,90,.8);color:#fff;font-size:10px;line-height:15px;pointer-events:none;display:none}
@@ -1312,9 +1315,37 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         front: { hair: [0, 8], head: [52, 31], armR: [16, 70], torso: [52, 68], armL: [92, 70], legR: [52, 108], legL: [71, 108] },
         back:  { hair: [0, 8], head: [52, 31], armL: [16, 70], torso: [52, 68], armR: [92, 70], legL: [52, 108], legR: [71, 108] },
     }
-    const CHAR_W = 128, CHAR_H = 146
+    // The hair box can be made bigger (drag its edges): hairBox = [how much wider on each side, taller on top, longer at the bottom] in little pixels.
+    // The usual size fits beside the head; a bigger one gets a row of its own above the body.
+    let hairBox = [0, 0, 0]
+    const hairW = () => PART_SIZES.hair[0] + 2 * hairBox[0], hairH = () => PART_SIZES.hair[1] + hairBox[1] + hairBox[2]
+    const hairOff = () => [HAIR_OFFSET[0] + hairBox[0], HAIR_OFFSET[1] + hairBox[1]]           // where the head's top left corner is, in the hair box
+    const hairKey = () => hairBox.join(',')
+    const hairStacked = () => hairW() > 50 || hairH() > 58
+    const charW = () => Math.max(128, hairW()) + 28                    // (room beside the box for its drag handles)
+    const charH = () => (hairStacked() ? hairH() + 139 : 154) + 12
+    const sizeOfPart = (p) => (p === 'hair' ? [hairW(), hairH()] : PART_SIZES[p])
+    function charLayoutFor(side) {
+        const base = CHAR_LAYOUT[side], out = {}, dx = (charW() - 128) / 2
+        if (!hairStacked()) { for (const p in base) out[p] = [base[p][0] + dx, base[p][1] + 8]; return out }
+        const dy = hairH() - 9
+        for (const p in base) out[p] = p === 'hair' ? [(charW() - hairW()) / 2, 14] : [base[p][0] + dx, base[p][1] + dy]
+        return out
+    }
     const charCanvas = { front: {}, back: {} }
     for (const side of ['front', 'back']) for (const p of PARTS) { const c = document.createElement('canvas'); [c.width, c.height] = PART_SIZES[p]; charCanvas[side][p] = c }
+    // make the hair pictures a new size, keeping every drawn pixel where it is on the head
+    function setHairBox(next, keepMirror = true) {
+        const old = hairBox.slice(), dx = next[0] - old[0], dy = next[1] - old[1]
+        hairBox = next.slice()
+        for (const side of ['front', 'back']) {
+            const c = charCanvas[side].hair, tmp = document.createElement('canvas'); tmp.width = c.width; tmp.height = c.height
+            tmp.getContext('2d').drawImage(c, 0, 0)
+            c.width = hairW(); c.height = hairH()                      // (this clears it)
+            c.getContext('2d').drawImage(tmp, dx, dy)
+        }
+        if (keepMirror && mirrorBack) mirrorPart('hair')
+    }
     // mirrorBack: the back is the front turned round, kept up to date as you draw the front (the toggle top right).
     // Drawing on the back yourself turns it off. backEdited is only kept so older saves / files still load.
     let mirrorBack = true, mirrorTog = null, charPeek = null
@@ -1326,8 +1357,8 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         const im = new Image()
         im.onload = () => {
             // hair drawn before was the head's size: move it to where it was on the head, in the bigger hair box
-            const old = canvas.width === PART_SIZES.hair[0] && canvas.height === PART_SIZES.hair[1] && im.width === OLD_HAIR_SIZE[0] && im.height === OLD_HAIR_SIZE[1]
-            g.drawImage(im, old ? HAIR_OFFSET[0] : 0, old ? HAIR_OFFSET[1] : 0); resolve()
+            const old = im.width === OLD_HAIR_SIZE[0] && im.height === OLD_HAIR_SIZE[1] && canvas === charCanvas.front.hair || im.width === OLD_HAIR_SIZE[0] && im.height === OLD_HAIR_SIZE[1] && canvas === charCanvas.back.hair
+            g.drawImage(im, old ? hairOff()[0] : 0, old ? hairOff()[1] : 0); resolve()
         }
         im.onerror = () => resolve(); im.src = url
     })
@@ -1347,10 +1378,17 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     function packCharacter() {
         const out = { front: {}, back: {} }
         for (const side of ['front', 'back']) for (const p of PARTS) if (hasInk(charCanvas[side][p])) out[side][p] = charCanvas[side][p].toDataURL('image/png')
+        if (hairBox.some((n) => n > 0)) out.hairBox = hairBox.slice()
         return out
     }
     async function loadCharacter(data) {
         data = data || DEFAULT_CHARACTER
+        {   // the hair box size that goes with these pictures
+            const hb = Array.isArray(data.hairBox) && data.hairBox.length === 3 ? data.hairBox.map((n) => Math.max(0, Math.round(Number(n)) || 0)) : [0, 0, 0]
+            const next = [Math.min(32, hb[0]), Math.min(30, hb[1]), Math.min(100, hb[2])]
+            hairBox = next
+            for (const side of ['front', 'back']) { const c = charCanvas[side].hair; c.width = hairW(); c.height = hairH() }
+        }
         await Promise.all(['front', 'back'].flatMap((side) => PARTS.map((p) => drawUrl(charCanvas[side][p], data[side] && data[side][p]))))
         // which backs are your own: as saved; for the default man every part's back is his own, except the hair (there is none)
         backEdited = typeof data.backEdited === 'object' && data.backEdited ? { ...data.backEdited } : {}
@@ -1488,7 +1526,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     }
     let charMode = 'pen', charSize = 1
     // every part's box, with the part's picture (the head also shows the hair over it)
-    let charBoxes = {}
+    let charBoxes = {}, hairHandles = {}
     // each drawing box can be zoomed with the mouse wheel (up to CHAR_ZOOM_MAX times) for fine details; right / middle drag moves the picture
     const CHAR_ZOOM_MIN = 1, CHAR_ZOOM_MAX = 16
     const charView = {}                      // part -> { k: zoom, x, y: where the picture's top left is inside the box (px, 0 or negative) }
@@ -1505,32 +1543,68 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             wireCharBox(p, box)
             charStage.appendChild(box)
         }
+        // drag the edges of the hair box: the sides make it wider (both sides together), the top taller, the bottom longer (hanging hair)
+        hairHandles = {}
+        const LIMITS = [32, 30, 100]
+        for (const edge of ['left', 'right', 'top', 'bottom']) {
+            const hd = h('div', 'hairh ' + (edge === 'left' || edge === 'right' ? 'hx' : 'hy'), { title: 'drag to make the hair box ' + (edge === 'top' ? 'taller' : edge === 'bottom' ? 'longer (for hanging hair)' : 'wider') })
+            hairHandles[edge] = hd
+            hd.addEventListener('pointerdown', (e) => {
+                if (e.button !== 0) return
+                e.preventDefault(); e.stopPropagation()
+                hd.setPointerCapture(e.pointerId); hd.classList.add('on')
+                const idx = edge === 'top' ? 1 : edge === 'bottom' ? 2 : 0
+                let lastX = e.clientX, lastY = e.clientY, acc = 0
+                const move = (ev) => {
+                    const d = edge === 'left' ? lastX - ev.clientX : edge === 'right' ? ev.clientX - lastX : edge === 'top' ? lastY - ev.clientY : ev.clientY - lastY
+                    lastX = ev.clientX; lastY = ev.clientY
+                    acc += d
+                    const steps = Math.trunc(acc / charZoom)
+                    if (!steps) return
+                    acc -= steps * charZoom
+                    const next = hairBox.slice(); next[idx] = Math.max(0, Math.min(LIMITS[idx], next[idx] + steps))
+                    if (next[idx] === hairBox[idx]) return
+                    setHairBox(next)
+                    layoutChar()
+                }
+                const up = () => {
+                    hd.classList.remove('on'); hd.removeEventListener('pointermove', move); hd.removeEventListener('pointerup', up); hd.removeEventListener('pointercancel', up)
+                    layoutChar()
+                }
+                hd.addEventListener('pointermove', move); hd.addEventListener('pointerup', up); hd.addEventListener('pointercancel', up)
+            })
+            charStage.appendChild(hd)
+        }
         refreshCharWindow()
     }
     function layoutChar() {
         if (!charStage || !windows.character) return
         const w = charStage.clientWidth, hh = charStage.clientHeight
-        charZoom = Math.max(1.5, Math.min(8, Math.floor(Math.min(w / CHAR_W, hh / CHAR_H) * 2) / 2))
+        charZoom = Math.max(1.5, Math.min(8, Math.floor(Math.min(w / charW(), hh / charH()) * 2) / 2))
         refreshCharWindow()
     }
     // a small picture of the other side, put together, in the bottom right corner (click it to switch sides)
     function drawPeek() {
         if (!charStage) return
         if (!charPeek || !charPeek.wrap.isConnected) {
-            const c = h('canvas', '', { width: CHAR_W, height: CHAR_H }), label = h('span')
+            const c = h('canvas', '', { width: charW(), height: charH() }), label = h('span')
             const wrap = h('div', 'charpeek', { title: 'the other side: click to draw on it' }, [label, c])
             wrap.addEventListener('click', () => { charSide = charSide === 'front' ? 'back' : 'front'; refreshCharWindow() })
             charStage.appendChild(wrap)
             charPeek = { wrap, c, label }
         }
-        const other = charSide === 'front' ? 'back' : 'front', layout = CHAR_LAYOUT[other]
+        const other = charSide === 'front' ? 'back' : 'front'
+        // (the small picture always shows the body in the usual places, with the hair over the head)
+        const layout = CHAR_LAYOUT[other], hoY = Math.max(8, hairOff()[1] - 23 + 8), hoX = (charW() - 128) / 2
+        const peekH = Math.max(154, 48 + hoY + hairBox[2] + 8)
+        charPeek.c.width = charW(); charPeek.c.height = peekH
         const g = charPeek.c.getContext('2d')
         g.imageSmoothingEnabled = false
-        g.clearRect(0, 0, CHAR_W, CHAR_H)
-        for (const p of ['legR', 'legL', 'torso', 'armR', 'armL', 'head']) g.drawImage(charCanvas[other][p], layout[p][0], layout[p][1])
-        g.drawImage(charCanvas[other].hair, layout.head[0] - HAIR_OFFSET[0], layout.head[1] - HAIR_OFFSET[1])
+        g.clearRect(0, 0, charW(), peekH)
+        for (const p of ['legR', 'legL', 'torso', 'armR', 'armL', 'head']) g.drawImage(charCanvas[other][p], layout[p][0] + hoX, layout[p][1] + hoY)
+        g.drawImage(charCanvas[other].hair, layout.head[0] + hoX - hairOff()[0], layout.head[1] + hoY - hairOff()[1])
         const s = Math.max(0.5, charZoom / 4)
-        charPeek.c.style.width = Math.round(CHAR_W * s) + 'px'; charPeek.c.style.height = Math.round(CHAR_H * s) + 'px'
+        charPeek.c.style.width = Math.round(charW() * s) + 'px'; charPeek.c.style.height = Math.round(peekH * s) + 'px'
         charPeek.label.textContent = other + (other === 'back' && mirrorBack ? ' (mirrored)' : '')
     }
     function refreshCharWindow() {
@@ -1538,12 +1612,12 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         drawPeek()
         charSideBtns.front.classList.toggle('on', charSide === 'front'); charSideBtns.back.classList.toggle('on', charSide === 'back')
         charTip.style.display = charExtra.style.display = charSide === 'back' ? '' : 'none'
-        const z = charZoom, layout = CHAR_LAYOUT[charSide]
-        const ox = Math.max(0, (charStage.clientWidth - CHAR_W * z) / 2)
+        const z = charZoom, layout = charLayoutFor(charSide)
+        const ox = Math.max(0, (charStage.clientWidth - charW() * z) / 2)
         for (const p of PARTS) {
             const entry = charBoxes[p]
             if (!entry) continue
-            const [w, hh] = PART_SIZES[p], [x, y] = layout[p]
+            const [w, hh] = sizeOfPart(p), [x, y] = layout[p]
             const c = charCanvas[charSide][p]
             entry.box.style.left = ox + x * z + 'px'; entry.box.style.top = y * z + 'px'
             entry.box.style.width = w * z + 'px'; entry.box.style.height = hh * z + 'px'
@@ -1553,19 +1627,29 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             entry.box.classList.toggle('zoomed', k > 1.001)
             entry.box.style.backgroundPosition = k > 1.001 ? `${view.x}px ${view.y}px, ${view.x}px ${view.y}px` : ''
             entry.box.querySelector('.zoombadge').textContent = '\u00D7' + (Math.round(k * 10) / 10)
+            if (p === 'hair') positionHairHandles(ox + x * z, y * z, w * z, hh * z)
             if (c.parentNode !== entry.box) { entry.box.querySelectorAll('canvas.part').forEach((n) => n.remove()); c.className = 'part'; entry.box.insertBefore(c, entry.box.firstChild) }
             if (k > 1.001) { c.style.width = w * z * k + 'px'; c.style.height = hh * z * k + 'px'; c.style.left = view.x + 'px'; c.style.top = view.y + 'px' }
             else { c.style.width = c.style.height = c.style.left = c.style.top = '' }
             if (entry.overlay) {
                 const o = entry.overlay, g = o.getContext('2d')
+                if (o.width !== hairW() || o.height !== hairH()) { o.width = hairW(); o.height = hairH() }
                 g.clearRect(0, 0, o.width, o.height); g.drawImage(charCanvas[charSide].hair, 0, 0)
-                o.style.left = view.x - HAIR_OFFSET[0] * z * k + 'px'; o.style.top = view.y - HAIR_OFFSET[1] * z * k + 'px'
-                o.style.width = PART_SIZES.hair[0] * z * k + 'px'; o.style.height = PART_SIZES.hair[1] * z * k + 'px'
+                o.style.left = view.x - hairOff()[0] * z * k + 'px'; o.style.top = view.y - hairOff()[1] * z * k + 'px'
+                o.style.width = hairW() * z * k + 'px'; o.style.height = hairH() * z * k + 'px'
                 if (o.parentNode !== entry.box) entry.box.appendChild(o)
             }
         }
     }
-    function pushCharUndo(side, p) { charUndo.push({ side, p, data: charCanvas[side][p].getContext('2d').getImageData(0, 0, ...PART_SIZES[p]), edited: !!backEdited[p] }); if (charUndo.length > 400) charUndo.shift() }
+    function positionHairHandles(x, y, w, hh) {
+        const set = (el, l, t, ww, hhh) => { if (el) { el.style.left = l + 'px'; el.style.top = t + 'px'; el.style.width = ww + 'px'; el.style.height = hhh + 'px' } }
+        const g = 3, th = 9
+        set(hairHandles.left, x - th - g - 2, y - 2, th, hh + 2)
+        set(hairHandles.right, x + w + g - 2, y - 2, th, hh + 2)
+        set(hairHandles.top, x - 2, y - th - g - 2, w + 2, th)
+        set(hairHandles.bottom, x - 2, y + hh + g - 2, w + 2, th)
+    }
+    function pushCharUndo(side, p) { charUndo.push({ side, p, data: charCanvas[side][p].getContext('2d').getImageData(0, 0, charCanvas[side][p].width, charCanvas[side][p].height), hb: hairKey(), edited: !!backEdited[p] }); if (charUndo.length > 400) charUndo.shift() }
     function pushCharUndoAll() { for (const side of ['front', 'back']) for (const p of PARTS) pushCharUndo(side, p); charUndo.push({ group: PARTS.length * 2 }) }
     function doCharUndo() {
         let u = charUndo.pop()
@@ -1573,7 +1657,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         let n = 1
         if (u.group) { n = u.group; u = charUndo.pop() }
         for (let i = 0; i < n && u; i++) {
-            charCanvas[u.side][u.p].getContext('2d').putImageData(u.data, 0, 0)
+            if (!(u.p === 'hair' && u.hb !== hairKey())) charCanvas[u.side][u.p].getContext('2d').putImageData(u.data, 0, 0)     // (hair from before the box was resized is skipped)
             backEdited[u.p] = u.edited
             if (i < n - 1) u = charUndo.pop()
         }

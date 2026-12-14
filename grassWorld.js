@@ -46,8 +46,20 @@ export const DREAM = {
     waterSpeed: 1,
 }
 
-export const PLAYER_SCALE = 0.9      // how big the players are (1 = as drawn): 10% smaller
+export const PLAYER_SCALE = 0.765    // how big the players are (1 = as drawn): 0.9 was 10% smaller, this is 15% smaller again
 const sizePlayer = (model) => { model.group.scale.setScalar(PLAYER_SCALE); model.height *= PLAYER_SCALE; model.eye *= PLAYER_SCALE; return model }
+
+// Mouse look with the least delay: raw, unaccelerated movement from the mouse when the browser offers it (falls back to the normal capture)
+export function lockPointer(el) {
+    try {
+        const r = el.requestPointerLock && el.requestPointerLock({ unadjustedMovement: true })
+        if (r && r.catch) r.catch(() => { try { el.requestPointerLock() } catch (e) {} })
+    } catch (e) { try { el.requestPointerLock() } catch (e2) {} }
+}
+
+// How much the grass moves in the wind (1 = the base wind, DREAM.grassSway): the field you stand on moves only a little,
+// the far-off background grass (the BGGRASS hills behind the fence) moves more.
+export const SWAY = { field: 0.45, background: 1.8, plants: 0.5 }
 
 export const WALK = {
     eye: 1.5,                // eye height above the ground
@@ -63,7 +75,7 @@ export const WALK = {
 }
 
 // ---------- shader pieces ----------
-function swayGrass(material, uniforms) {
+function swayGrass(material, uniforms, strength = 1) {
     material.onBeforeCompile = (shader) => {
         shader.uniforms.uTime = uniforms.uTime
         shader.uniforms.uSway = uniforms.uSway
@@ -81,13 +93,157 @@ function swayGrass(material, uniforms) {
                 gust = gust * gust;
                 float wave = sin(along * 6.0 - uTime * 3.1 + sin(p.y * 2.3 + uTime * 0.7) * 1.4)
                            + 0.6 * sin(dot(p, vec2(-0.5, 1.2)) * 9.0 - uTime * 4.3);
-                vec2 lean = wind * (0.00035 + 0.0008 * gust) * wave * uSway;
+                vec2 lean = wind * (0.00035 + 0.0008 * gust) * wave * uSway * ${strength.toFixed(3)};
                 vec4 texelColor = texture2D(map, vUv + vec2(lean.x, -lean.y));
                 texelColor = mapTexelToLinear(texelColor);
                 texelColor.rgb *= 1.0 + 0.05 * gust * uSway;          // the bent grass catches more light
                 diffuseColor *= texelColor;
             `)
     }
+}
+
+// ---------- plants (grass tufts, flowers, trees: flat pictures on crossed planes, from the Blender "Plants" collection) ----------
+// Which meshes are plants: by the mesh's name, or its material's / picture's name (e.g. foliage_atlas).
+const PLANT_NAME = /(plant|tuft|flower|tree|foliage|bush|leaf|leaves|blade|clover|^grass(?!mesh))/i
+const isPlant = (o) => {
+    if (o.name === 'grassmesh') return false
+    const mats = [].concat(o.material || [])
+    return PLANT_NAME.test(o.name) || mats.some((m) => m && (PLANT_NAME.test(m.name || '') || (m.map && PLANT_NAME.test(m.map.name || ''))))
+}
+
+// This three.js version does not know EXT_mesh_gpu_instancing (Blender's "GPU Instances" export option): such a node would show ONE copy.
+// So the copies are made here, as a real InstancedMesh (one draw call, same as the extension intends).
+async function realizeInstancing(gltf) {
+    const found = []
+    gltf.scene.traverse((o) => {
+        const e = o.userData && o.userData.gltfExtensions && o.userData.gltfExtensions.EXT_mesh_gpu_instancing
+        if (e) found.push([o, e])
+    })
+    const unit = (a, i, k) => {                                       // one value, un-normalising integer data (rotations may be int8 / int16)
+        const v = a.array[i * a.itemSize + k], t = a.array.constructor
+        if (!a.normalized) return v
+        return t === Int8Array ? Math.max(v / 127, -1) : t === Int16Array ? Math.max(v / 32767, -1) : t === Uint8Array ? v / 255 : t === Uint16Array ? v / 65535 : v
+    }
+    for (const [node, ext] of found) {
+        const at = ext.attributes || {}
+        const get = (k) => (at[k] === undefined ? null : gltf.parser.getDependency('accessor', at[k]))
+        const [T, R, S] = await Promise.all([get('TRANSLATION'), get('ROTATION'), get('SCALE')])
+        const first = T || R || S
+        if (!first) continue
+        const n = first.count
+        const meshes = node.isMesh ? [node] : node.children.filter((c) => c.isMesh)
+        for (const mesh of meshes) {
+            const inst = new THREE.InstancedMesh(mesh.geometry, mesh.material, n)
+            const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3()
+            for (let i = 0; i < n; i++) {
+                p.set(T ? unit(T, i, 0) : 0, T ? unit(T, i, 1) : 0, T ? unit(T, i, 2) : 0)
+                q.set(R ? unit(R, i, 0) : 0, R ? unit(R, i, 1) : 0, R ? unit(R, i, 2) : 0, R ? unit(R, i, 3) : 1)
+                sc.set(S ? unit(S, i, 0) : 1, S ? unit(S, i, 1) : 1, S ? unit(S, i, 2) : 1)
+                m.compose(p, q, sc)
+                inst.setMatrixAt(i, m)
+            }
+            inst.instanceMatrix.needsUpdate = true
+            inst.name = mesh.name || node.name
+            inst.frustumCulled = false                                    // (the box of all the copies is not known here)
+            inst.userData.instanced = true
+            if (mesh === node) {
+                inst.position.copy(node.position); inst.quaternion.copy(node.quaternion); inst.scale.copy(node.scale)
+                node.parent.add(inst); node.parent.remove(node)
+            } else { inst.position.copy(mesh.position); inst.quaternion.copy(mesh.quaternion); inst.scale.copy(mesh.scale); node.add(inst); node.remove(mesh) }
+        }
+    }
+    return found.length
+}
+
+// How a plant is shown: its picture is cut out (alpha), seen from both sides, and drawn with the depth buffer (no see-through sorting trouble).
+function flatPlant(material) {
+    const hasCutout = !!(material.map && (material.transparent || material.alphaTest > 0 || /png|webp/i.test(String((material.map.image && material.map.image.src) || material.map.name || 'png'))))
+    material.side = THREE.DoubleSide
+    if (hasCutout) { material.transparent = false; material.alphaTest = material.alphaTest > 0 ? material.alphaTest : 0.5; material.depthWrite = true; material.opacity = 1 }
+    return material
+}
+
+// Wind for plants: the tips lean and flutter, the roots stay put. Each vertex gets 'aSway' (0 at the root, 1 at the top):
+// merged plants: from the height above the grass under them; instanced plants: from the height inside one copy.
+function swayPlant(mesh, uniforms, walkMap) {
+    const geo = mesh.geometry
+    if (!geo || !geo.attributes.position || geo.attributes.aSway) return
+    const pos = geo.attributes.position, sway = new Float32Array(pos.count)
+    const v = new THREE.Vector3()
+    if (mesh.userData.instanced || !walkMap) {
+        geo.computeBoundingBox()
+        const lo = geo.boundingBox.min.y, span = Math.max(1e-3, geo.boundingBox.max.y - lo)
+        for (let i = 0; i < pos.count; i++) sway[i] = Math.pow(Math.min(1, Math.max(0, (pos.getY(i) - lo) / span)), 1.5)
+    } else {
+        mesh.updateWorldMatrix(true, false)
+        for (let i = 0; i < pos.count; i++) {
+            v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld)
+            const ground = walkMap.heightAt(v.x, v.z)
+            const up = Number.isNaN(ground) ? 0 : v.y - ground
+            sway[i] = Math.pow(Math.min(1, Math.max(0, up / 1.2)), 1.5)
+        }
+    }
+    geo.setAttribute('aSway', new THREE.BufferAttribute(sway, 1))
+    const materials = [].concat(mesh.material)
+    for (const material of materials) {
+        material.onBeforeCompile = (shader) => {
+            shader.uniforms.uTime = uniforms.uTime
+            shader.uniforms.uSway = uniforms.uSway
+            shader.vertexShader = shader.vertexShader
+                .replace('#include <common>', '#include <common>\nattribute float aSway;\nuniform float uTime;\nuniform float uSway;')
+                .replace('#include <begin_vertex>', `#include <begin_vertex>
+                    vec4 wp = modelMatrix * vec4(transformed, 1.0);
+                    #ifdef USE_INSTANCING
+                        wp = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
+                    #endif
+                    vec2 wind = normalize(vec2(0.8, 0.6));
+                    float along = dot(wp.xz, wind);
+                    float gust = sin(along * 0.9 - uTime * 1.3) * 0.5 + 0.5;
+                    float wave = sin(along * 6.0 - uTime * 3.1 + sin(wp.z * 2.3 + uTime * 0.7) * 1.4) + 0.6 * sin(dot(wp.xz, vec2(-0.5, 1.2)) * 9.0 - uTime * 4.3);
+                    transformed.xz += wind * (0.02 + 0.05 * gust * gust) * wave * aSway * uSway * ${SWAY.plants.toFixed(3)};`)
+        }
+        material.needsUpdate = true
+    }
+}
+
+// The background hills must not rise up through / over the fence: right at the fence they are kept low (a little below its top),
+// and they are allowed to climb back up to their real height over a few units further out.
+function lowerHillsAtFence(hills, fence) {
+    const box = new THREE.Box3().setFromObject(fence)
+    const LOW = box.max.y - 0.9, FADE = 4, SLOPE = (2.4 - LOW) / FADE
+    hills.updateWorldMatrix(true, false)
+    const inverse = new THREE.Matrix4().copy(hills.matrixWorld).invert()
+    const pos = hills.geometry.attributes.position, v = new THREE.Vector3()
+    let lowered = 0
+    for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(hills.matrixWorld)
+        const d = Math.max(box.min.x - v.x, v.x - box.max.x, box.min.z - v.z, v.z - box.max.z)    // how far outside the fence's footprint (negative: inside it)
+        if (d > FADE) continue
+        const cap = LOW + Math.max(0, d) * SLOPE
+        if (v.y > cap) { v.y = cap; v.applyMatrix4(inverse); pos.setXYZ(i, v.x, v.y, v.z); lowered++ }
+    }
+    if (lowered) { pos.needsUpdate = true; hills.geometry.computeBoundingBox(); hills.geometry.computeBoundingSphere(); hills.geometry.computeVertexNormals() }
+}
+
+// Little plants right at the fence would poke through its planks: the triangles of the plants in a narrow strip along the fence are left out.
+function cullPlantsAtFence(plant, fence) {
+    const geo = plant.geometry
+    if (!geo || !geo.index || plant.userData.instanced) return
+    const box = new THREE.Box3().setFromObject(fence)
+    plant.updateWorldMatrix(true, false)
+    const pos = geo.attributes.position, index = geo.index.array
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), keep = []
+    for (let i = 0; i < index.length; i += 3) {
+        a.fromBufferAttribute(pos, index[i]).applyMatrix4(plant.matrixWorld)
+        b.fromBufferAttribute(pos, index[i + 1]).applyMatrix4(plant.matrixWorld)
+        c.fromBufferAttribute(pos, index[i + 2]).applyMatrix4(plant.matrixWorld)
+        const x = (a.x + b.x + c.x) / 3, z = (a.z + b.z + c.z) / 3
+        const d = Math.max(box.min.x - x, x - box.max.x, box.min.z - z, z - box.max.z)             // outside the fence's footprint (negative: inside)
+        const tall = Math.max(a.y, b.y, c.y) - Math.min(a.y, b.y, c.y) < 1.0                      // (trees are big: they stay)
+        if (tall && d > -0.25 && d < 0.9) continue
+        keep.push(index[i], index[i + 1], index[i + 2])
+    }
+    if (keep.length !== index.length) geo.setIndex(keep)
 }
 
 function rippleWater(material, uniforms) {
@@ -325,6 +481,16 @@ function buildWalkMap(ground, solids, waterBox) {
 // =====================================================================
 export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, view, onProgress }) {
     const gltf = await gltfLoader.loadAsync(file, onProgress)
+    try { await realizeInstancing(gltf) } catch (e) { console.warn('[grass] could not build the instanced plants', e) }
+    // The export may hold the single joined mesh "plants" AND the hundreds of original plants it was made from (hidden in Blender
+    // but exported anyway): the originals are dropped, so nothing is drawn twice and there are not 1000 extra draw calls.
+    const joinedPlants = gltf.scene.getObjectByName('plants')
+    if (joinedPlants && joinedPlants.isMesh) {
+        const drop = []
+        gltf.scene.traverse((o) => { if (o !== joinedPlants && o.isMesh && isPlant(o)) drop.push(o) })
+        for (const o of drop) o.removeFromParent()
+        if (drop.length) console.log('[grass] dropped ' + drop.length + ' loose plants (the joined "plants" mesh is used)')
+    }
 
     // (your sky script, as asked)
     const sky = await new THREE.TextureLoader().loadAsync(skyFile)
@@ -350,8 +516,8 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
     scene.add(skyBall)
 
     // baked models: show their pictures as they are (no lights)
-    let ground = null, water = null
-    const solids = []
+    let ground = null, water = null, backdrop = null, fence = null
+    const solids = [], plants = []
     gltf.scene.traverse((o) => {
         if (o.name === 'skybox') { o.visible = false; return }
         if (!o.isMesh) return
@@ -360,14 +526,19 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
             transparent: m.transparent, opacity: m.opacity, alphaTest: m.alphaTest || 0, side: m.side,
         })
         o.material = Array.isArray(o.material) ? o.material.map(flat) : flat(o.material)
-        if (o.name === 'grassmesh') { ground = o; swayGrass(o.material, uniforms) }
+        if (o.name === 'grassmesh') { ground = o; swayGrass(o.material, uniforms, SWAY.field) }
+        else if (o.name === 'BGGRASS') { backdrop = o; swayGrass(o.material, uniforms, SWAY.background) }
         else if (o.name === 'water') { water = o; rippleWater(o.material, uniforms) }
-        else if (/^(wall|buildings|Door|fen[cs]e)/i.test(o.name)) solids.push(o)   // (the fence is spelled "fense" in the model)
+        else if (isPlant(o)) { plants.push(o); for (const m of [].concat(o.material)) flatPlant(m) }
+        else if (/^(wall|buildings|Door|fen[cs]e)/i.test(o.name)) { solids.push(o); if (/^fen[cs]e/i.test(o.name)) fence = o }   // (the fence is spelled "fense" in the model)
     })
     scene.add(gltf.scene)
     scene.updateMatrixWorld(true)
+    if (fence && backdrop) { try { lowerHillsAtFence(backdrop, fence) } catch (e) { console.warn('[grass] hills at the fence', e) } }
+    if (fence) for (const plant of plants) { try { cullPlantsAtFence(plant, fence) } catch (e) { console.warn('[grass] plants at the fence', e) } }
     const waterBox = water ? new THREE.Box3().setFromObject(water) : null      // the pond (you can wade into it)
     const walkMap = ground ? buildWalkMap(ground, solids, waterBox) : null
+    for (const plant of plants) swayPlant(plant, uniforms, walkMap)      // (plants never block walking: they are not in `solids`)
 
     // camera
     const camera = new THREE.PerspectiveCamera(view.fov, window.innerWidth / window.innerHeight, 0.05, 400)
@@ -385,6 +556,7 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
     const dream = new ShaderPass(DreamShader)
     composer.addPass(dream)
 
+    const lastLook = { yaw: 0, pitch: 0, ghostCut: 0 }
     const api = { onUi: null, onLocalPos: null, onLeave: null, onLeaveStart: null }   // onLeave: the door was used (go home)        // onUi(hidden): hide / show the chat windows
     let time = 0
 
@@ -683,7 +855,7 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
         walk.vx = walk.vz = walk.vy = 0
         walk.keys.clear()
         walk.ignoreUntil = performance.now() + 80
-        try { canvas.requestPointerLock && canvas.requestPointerLock() } catch (e) { /* drag to look instead */ }
+        lockPointer(canvas)                           // (if that fails: drag to look instead)
     }
     function stopWalk() {
         if (!walk.on) return
@@ -708,7 +880,7 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
     function resumeWalk() {
         walk.paused = false
         walk.ignoreUntil = performance.now() + 80
-        try { canvas.requestPointerLock && canvas.requestPointerLock() } catch (e) {}
+        lockPointer(canvas)
         ui(true)
     }
     const onMove = (e) => {
@@ -778,7 +950,10 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
         }
     }
     window.addEventListener('auxclick', (e) => { if (walk.on && e.button === 1) e.preventDefault() })
-    window.addEventListener('mousemove', onMove)
+    // 'pointerrawupdate' arrives as soon as the mouse moves (not once per drawn frame): less delay. mousemove stays as the fallback.
+    let rawAt = 0
+    window.addEventListener('pointerrawupdate', (e) => { rawAt = performance.now(); onMove(e) })
+    window.addEventListener('mousemove', (e) => { if (performance.now() - rawAt > 150) onMove(e) })
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
     window.addEventListener('mousedown', onDown)
@@ -1005,8 +1180,14 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
             }
         }
         const walking = walk.on && !walk.paused
-        smear.uniforms.dampNear.value = walking ? DREAM.walkSmearNear : DREAM.smearNear
-        smear.uniforms.dampFar.value = walking ? DREAM.walkSmearFar : DREAM.smearFar
+        // the dreamy afterimage must not feel like mouse lag: while you turn the view it fades out at once, and comes back when you stop
+        const turning = dt > 0 && walking ? (Math.abs(walk.yaw - lastLook.yaw) + Math.abs(walk.pitch - lastLook.pitch)) / dt : 0
+        lastLook.yaw = walk.yaw; lastLook.pitch = walk.pitch
+        const want = Math.min(1, turning / 0.8)
+        lastLook.ghostCut += (want - lastLook.ghostCut) * Math.min(1, dt * (want > lastLook.ghostCut ? 60 : 4))
+        const keep = 1 - 0.95 * lastLook.ghostCut
+        smear.uniforms.dampNear.value = (walking ? DREAM.walkSmearNear : DREAM.smearNear) * keep
+        smear.uniforms.dampFar.value = (walking ? DREAM.walkSmearFar : DREAM.smearFar) * keep
         smear.uniforms.from.value = DREAM.smearFrom; smear.uniforms.to.value = DREAM.smearTo; smear.uniforms.blur.value = DREAM.farBlur
         bloom.strength = DREAM.glow; bloom.radius = DREAM.glowSize; bloom.threshold = DREAM.glowFrom
         dream.uniforms.uTint.value = DREAM.tint; dream.uniforms.uVignette.value = DREAM.vignette; dream.uniforms.uTime.value = time
