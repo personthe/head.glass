@@ -18,6 +18,11 @@ import { DEFAULT_CHARACTER, PART_SIZES, HAIR_OFFSET, OLD_HAIR_SIZE } from './cha
 const DRAW_W = 230, DRAW_H = 80, LINE = 16                  // smallest message box: 230 x 80 little pixels (it grows with the Message window), lines are 16 tall
 const MAX_DRAW = 700                                         // the server takes drawings up to 700 x 700 little pixels
 const SAVED_KEY = 'gh-chat-saved', MAX_SAVED = 40
+const AUTOSCROLL_KEY = 'gh-chat-autoscroll'
+let autoScroll = true, autoResize = true, fitFeed = null
+const AUTORESIZE_KEY = 'gh-chat-autoresize'
+try { autoResize = localStorage.getItem(AUTORESIZE_KEY) !== '0' } catch (e) {}      // on unless you turned it off
+try { autoScroll = localStorage.getItem(AUTOSCROLL_KEY) !== '0' } catch (e) {}      // on unless you turned it off
 const MAX_NAME = 20, MAX_TEXT = 200
 const COLORS = ['#f08a00', '#e0405a', '#2fa84f', '#3a6fd8', '#9a4fd0', '#10a3a3', '#b8703a', '#d04fa0']   // one per person
 const PALETTE = ['#000000', '#555555', '#999999', '#ffffff', '#e0182d', '#f08a00', '#f5d60a', '#7ad000', '#10a050', '#10b8c8', '#2a64e0', '#7a3fd0', '#e04fb0', '#8a5a2a', '#ffb0a0', '#a0e0ff']
@@ -37,6 +42,9 @@ canvas,img.draw{image-rendering:pixelated;image-rendering:crisp-edges}
 .win{position:fixed;display:flex;flex-direction:column;background:#f7f7f4;border:2px solid #1b1b1b;border-radius:6px;box-shadow:0 10px 30px rgba(0,0,0,.45);overflow:hidden;color:#222;font-size:13px;-webkit-user-select:none;user-select:none;touch-action:none}
 .bar{display:flex;align-items:center;height:24px;padding:0 8px;background:#f2a623;color:#fff;font-size:13px;font-weight:bold;text-shadow:0 1px 0 rgba(0,0,0,.35);touch-action:none}
 .bar .grip{margin-left:auto;opacity:.7;letter-spacing:-2px}
+.bar .auto{margin-left:10px;height:16px;padding:0 7px;border:1px solid #6b4a00;border-radius:8px;background:#fff0d0;color:#6b4a00;font-size:10px;font-weight:bold;line-height:14px;text-shadow:none;white-space:nowrap}
+.bar .auto.on{background:#fff;color:#222}
+.bar .auto.on::before{content:'\\2713 '}
 .body{display:block;position:relative;flex:1;min-height:0;background:#f7f7f4}
 .feedwin{background:#a9a9a9 repeating-linear-gradient(to bottom,#a0a0a0 0 2px,#b3b3b3 2px 4px)}   /* the Chat window's grey stripes also run under its bottom strip */
 .foot{display:flex;align-items:center;flex:none;height:14px}   /* the bottom strip of a resizable window: the grab corner lives here, so it never covers the content */
@@ -71,17 +79,27 @@ button{font:inherit;color:#222}
 .ctx .ctxbtn{display:block;width:calc(100% - 12px);margin:6px;padding:6px 10px;text-align:left;background:#fff;border:1px solid #6b4a00;border-radius:6px;font-size:13px}
 .ctx .ctxbtn:hover{background:#ffe9b0}
 .ctx .ctxbtn:active{background:#f6c860}
+.askback{position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147483300;background:rgba(0,0,0,.25)}
+.ask{left:50%;top:50%;transform:translate(-50%,-50%);width:260px;z-index:2147483301}
+.ask .askin{display:block;box-sizing:border-box;width:calc(100% - 12px);margin:8px 6px 2px;padding:6px 8px;border:1px solid #6b4a00;border-radius:6px;background:#fff;font:13px 'Courier New',monospace;color:#222;-webkit-user-select:text;user-select:text}
+.ask .askrow{display:flex}.ask .askrow .ctxbtn{flex:1;text-align:center;width:auto}
+.saved div i{position:absolute;left:0;right:0;bottom:0;padding:1px 3px;background:rgba(242,166,35,.92);color:#fff;font-size:10px;font-style:normal;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 1px 0 rgba(0,0,0,.35)}
 .when{position:absolute;right:4px;top:2px;z-index:3;font-size:10px;line-height:12px;color:#666;background:rgba(255,255,255,.85);padding:0 4px;border-radius:4px;pointer-events:none;white-space:nowrap}
 .line .when{position:static;float:right;margin-left:8px;background:none;color:#aaa}
 .mini .when{font-size:9px}
 .charbtn{flex:0 1 26px!important;min-height:20px;font-size:11px;color:#5a2a9a!important;background:linear-gradient(#f6f0ff,#e4d8f6)!important;border-color:#8a6ab0!important}
 .charwin .body{display:flex;gap:6px;padding:6px}
-.charmain{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;gap:4px}
+.charmain{position:relative;display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;gap:4px}
 .charhead{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
 .tab2{border:1px solid #6b4a00;background:#fff;border-radius:6px 6px 0 0;padding:2px 12px;font-size:12px}
 .tab2.on{background:#f2a623;color:#fff;font-weight:bold}
 .chartip{font-size:11px;font-style:italic;color:#7a6a9a;margin-left:6px}
 .mini-btn{border:1px solid #aaa;background:#fff;border-radius:5px;font-size:10px;padding:1px 6px;margin-left:auto}
+.mirrorgroup{margin-left:auto;display:flex;align-items:center;gap:6px}
+.mirrorgroup .mirrortog{margin-left:0}
+.copyback{font-size:11px;border:1px solid #aaa;background:#fff;border-radius:10px;padding:1px 9px;color:#555}
+.copyback:hover{border-color:#f2a623;color:#000}
+.copyback:active{background:#ffe9b0}
 .mirrortog{margin-left:auto;display:flex;align-items:center;gap:4px;font-size:11px;border:1px solid #aaa;background:#fff;border-radius:10px;padding:1px 8px 1px 3px;color:#555}
 .mirrortog i{width:22px;height:12px;border-radius:6px;background:#ccc;position:relative;display:block;transition:background .15s}
 .mirrortog i:after{content:'';position:absolute;left:1px;top:1px;width:10px;height:10px;border-radius:50%;background:#fff;transition:left .15s}
@@ -94,6 +112,25 @@ button{font:inherit;color:#222}
 .charstage{position:relative;flex:1;min-height:0;overflow:hidden;border:1px solid #ddd;border-radius:6px;background:#fbfbf8}
 .charbox{position:absolute;display:block;border:2px solid #8a8ab8;border-radius:3px;box-sizing:content-box;margin:-2px 0 0 -2px;background:#fff repeating-linear-gradient(to right,transparent 0 calc(var(--z)*4 - 1px),#e3e7f2 calc(var(--z)*4 - 1px) calc(var(--z)*4)),repeating-linear-gradient(to bottom,#fff 0 calc(var(--z)*4 - 1px),#e3e7f2 calc(var(--z)*4 - 1px) calc(var(--z)*4));touch-action:none}
 .charbox.hairbox{border-style:dashed;border-color:#b8a8d8}
+.charbox canvas.hairghost{position:absolute;opacity:.28;image-rendering:pixelated;pointer-events:none;z-index:0}
+.charbox .hguide{position:absolute;display:block;pointer-events:none;z-index:3}
+.charbox .hguide.hv{background:rgba(214,60,120,.55)}
+.charbox .hguide.hh{background:rgba(214,60,120,.28)}
+.charbox .hguide.hn{border-top:2px dotted rgba(60,120,200,.6)}
+.charbox .hguide.hc{width:10px;height:10px;border:2px solid #d63c78;border-radius:50%;background:rgba(255,255,255,.6)}
+.charbox canvas.accover{position:absolute;z-index:4;image-rendering:pixelated;pointer-events:none}
+.charbox canvas.accunder{position:absolute;z-index:1;image-rendering:pixelated;pointer-events:none}
+.charbox.accdrop{outline:3px solid #2aa84a;outline-offset:1px}
+.accbtn{font-size:11px}
+.accwin .body,.hairwin .body{display:flex;gap:6px;padding:6px}
+.accrow{display:flex;align-items:center;gap:6px;font-size:11px}
+.accwin select{font-size:11px;padding:1px 3px}
+.accview{position:relative;flex:none;width:288px;height:288px;overflow:hidden;border:1px solid #888;border-radius:4px;touch-action:none;cursor:crosshair;background:#fff repeating-conic-gradient(#eee 0 25%,#fff 0 50%) 0 0/16px 16px}
+.accview canvas.accdraw{position:absolute;image-rendering:pixelated;display:block}
+.accview .zoombadge{position:absolute;left:3px;bottom:3px;z-index:5;padding:0 5px;border-radius:8px;background:rgba(40,40,90,.8);color:#fff;font-size:10px;line-height:15px;pointer-events:none}
+.anchorbtn{flex:1;padding:4px 6px;border:1px solid #2aa84a;background:#e6f8ea;border-radius:5px;font-size:11px;touch-action:none;user-select:none}
+.anchorbtn:active{background:#bdeec8}
+.accghost{position:fixed;z-index:2147483100;pointer-events:none;opacity:.75;image-rendering:pixelated;outline:1px dashed #2aa84a}
 .hairh{position:absolute;z-index:6;background:rgba(138,122,184,.28);border-radius:4px;touch-action:none}
 .hairh:hover,.hairh.on{background:rgba(138,122,184,.6)}
 .hairh.hx{cursor:ew-resize;width:9px}.hairh.hy{cursor:ns-resize;height:9px}
@@ -136,6 +173,11 @@ button{font:inherit;color:#222}
 .paper{position:relative;flex:1;min-width:0;min-height:0;border:2px solid #f2a623;border-radius:7px;overflow:hidden;background:#fff repeating-linear-gradient(to bottom,transparent 0 calc(var(--k)*${LINE}px - 1px),#f6dcb4 calc(var(--k)*${LINE}px - 1px) calc(var(--k)*${LINE}px))}
 .paper canvas{position:absolute;left:0;top:0;display:block}
 .paper canvas.ink{touch-action:none}
+.paper canvas{transform-origin:0 0}
+.paper.zoomed{background:#fff}
+.paper.zoomed canvas{image-rendering:pixelated}
+.paper .zoombadge{position:absolute;right:4px;bottom:3px;z-index:5;padding:0 5px;border-radius:8px;background:rgba(40,40,90,.8);color:#fff;font-size:10px;line-height:15px;pointer-events:none;display:none}
+.paper.zoomed .zoombadge{display:block}
 .side{display:flex;flex-direction:column;justify-content:space-between;gap:6px;flex:none;width:64px;min-height:0;overflow:hidden}
 .big{display:block;width:64px;flex:1;min-height:22px;border:1px solid #9a9a9a;border-radius:6px;background:linear-gradient(#fdfdfd,#e0e0e0);font-size:12px;font-weight:bold;padding:0}
 .big:hover{background:#ffe9b0}
@@ -282,6 +324,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     const layer = h('div', 'layer')                 // every window sits in here (hiding it hides them all)
     shadow.appendChild(layer)
     let layout = {}
+    const defs = {}                          // every window's default place and size, so 'reset windows' can put them back
     try { layout = JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}') } catch (e) {}
     const saveLayout = () => { try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)) } catch (err) {} }
     // the Character window's place changed (top left): forget the older saved place once
@@ -294,6 +337,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         const win = h('div', 'win ' + cls, {}, [h('div', 'bar', {}, [document.createTextNode(title), h('span', 'grip', { text: '::::' })]), body])
         layer.appendChild(win)
         windows[id] = win
+        defs[id] = { def, resize, onResize }
         const d = def(), saved = layout[id] || {}
         win.style.left = (saved.x ?? d.x) + 'px'; win.style.top = (saved.y ?? d.y) + 'px'
         const w = saved.w ?? d.w, hh = saved.h ?? d.h
@@ -360,7 +404,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     }
     const onResize = () => { for (const w of Object.values(windows)) keepOnScreen(w) }
     window.addEventListener('resize', onResize)
-    function closeWindow(id) { if (windows[id]) { windows[id].remove(); delete windows[id]; if (id === 'character') onCharacterView(false) } }
+    function closeWindow(id) { if (windows[id]) { windows[id].remove(); delete windows[id]; if (id === 'character') onCharacterView(false); if (id === 'accessory') accRefresh = null; if (id === 'hair') { delete charBoxes.hair; hairStage = null; hairMirTog = null } } }
 
     // ---------- state ----------
     let ws = null, alive = true
@@ -521,27 +565,99 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         const fw = makeWindow('feed', 'Chat', 'feedwin', () => ({ x: 5, y: 4, w: Math.min(472, W - 160), h: 408 }), { resize: [220, 140] })
         feed = h('div', 'feed')
         fw.body.appendChild(feed)
+        // auto-scroll toggle in the orange bar: on (the default) = the Chat window always jumps to the newest message
+        {
+            const btn = h('button', 'auto', { type: 'button', text: 'auto-scroll', title: 'on: the chat follows the newest message.  off: it stays where you scrolled to.' })
+            const paint = () => btn.classList.toggle('on', autoScroll)
+            btn.addEventListener('pointerdown', (e) => e.stopPropagation())
+            btn.addEventListener('click', () => {
+                autoScroll = !autoScroll
+                try { localStorage.setItem(AUTOSCROLL_KEY, autoScroll ? '1' : '0') } catch (err) {}
+                paint(); if (autoScroll) feed.scrollTop = feed.scrollHeight
+            })
+            paint()
+            fw.win.firstChild.insertBefore(btn, fw.win.firstChild.querySelector('.grip'))
+            // auto-resize: off by default. On = the Chat window grows / shrinks to fit every new message (the same as clicking a message)
+            const rb = h('button', 'auto', { type: 'button', text: 'auto-resize', title: 'on: the window fits itself to every new message.  off: it keeps the size you gave it.' })
+            const paintR = () => rb.classList.toggle('on', autoResize)
+            rb.addEventListener('pointerdown', (e) => e.stopPropagation())
+            rb.addEventListener('click', () => {
+                autoResize = !autoResize
+                try { localStorage.setItem(AUTORESIZE_KEY, autoResize ? '1' : '0') } catch (err) {}
+                paintR()
+                if (autoResize) fitFeed(null)
+            })
+            paintR()
+            fw.win.firstChild.insertBefore(rb, fw.win.firstChild.querySelector('.grip'))
+            // reset windows: one click, every open window goes back to its default place and size (and the saved places are forgotten)
+            const reset = h('button', 'auto', { type: 'button', text: 'reset windows', title: 'put every window back where it started' })
+            reset.addEventListener('pointerdown', (e) => e.stopPropagation())
+            reset.addEventListener('click', () => {
+                layout = {}; saveLayout()
+                for (const id of Object.keys(windows)) {
+                    const win = windows[id], g = defs[id]
+                    if (!win || !g) continue
+                    const d = g.def()
+                    win.style.transition = 'left .18s ease, top .18s ease, width .18s ease, height .18s ease'
+                    win.style.left = d.x + 'px'; win.style.top = d.y + 'px'
+                    if (d.w) win.style.width = d.w + 'px'
+                    if (d.h) win.style.height = Math.max(d.h, g.resize ? g.resize[1] : 0) + 'px'
+                    setTimeout(() => { win.style.transition = ''; keepOnScreen(win); if (g.onResize) g.onResize() }, 220)
+                }
+            })
+            fw.win.firstChild.insertBefore(reset, fw.win.firstChild.querySelector('.grip'))
+        }
         // clicking a message in the Chat window: the window grows or shrinks (a quick, sharp slide) to fit that message
         feed.addEventListener('click', (e) => {
             const box = e.target.closest && e.target.closest('.msg')
             if (!box || !feed.contains(box) || String(window.getSelection && window.getSelection()).length) return
+            fitFeedTo(box)
+        })
+        // the Chat window fits the message it is asked to (a click), or the BIGGEST message in view (auto-resize: also while you scroll back).
+        // The change is a fluid slide that overshoots a little at the end and settles back (a slight bounce).
+        let sizeAnim = 0, quietUntil = 0, fitTimer = 0
+        const easeBounce = (t) => { const c1 = 1.15, c3 = c1 + 1, u = t - 1; return 1 + c3 * u * u * u + c1 * u * u }
+        function fitFeedTo(box, follow = true) {
             const win = fw.win
             const extraW = win.offsetWidth - feed.clientWidth, extraH = win.offsetHeight - feed.clientHeight
             const wantW = box.offsetWidth + 12 + extraW + 2, wantH = box.offsetHeight + 12 + extraH + 2
-            const w = Math.round(Math.max(220, Math.min(window.innerWidth - win.offsetLeft - 4, wantW)))
-            const hh = Math.round(Math.max(140, Math.min(window.innerHeight - win.offsetTop - 4, wantH)))
-            if (w === win.offsetWidth && hh === win.offsetHeight) return
-            const MS = 200
-            win.style.transition = `width ${MS}ms cubic-bezier(.2,.9,.25,1), height ${MS}ms cubic-bezier(.2,.9,.25,1)`
-            win.style.width = w + 'px'; win.style.height = hh + 'px'
-            const t0 = performance.now()
-            const follow = (now) => {                                  // keeps the clicked message at the top while the window moves
-                feed.scrollTop += box.getBoundingClientRect().top - feed.getBoundingClientRect().top - 6
-                if (now - t0 < MS + 40) requestAnimationFrame(follow)
-                else { win.style.transition = ''; layout.feed = { x: win.offsetLeft, y: win.offsetTop, w: win.offsetWidth, h: win.offsetHeight }; saveLayout(); }
+            const maxW = window.innerWidth - win.offsetLeft - 4, maxH = window.innerHeight - win.offsetTop - 4
+            const w = Math.round(Math.max(220, Math.min(maxW, wantW)))
+            const hh = Math.round(Math.max(140, Math.min(maxH, wantH)))
+            const w0 = win.offsetWidth, h0 = win.offsetHeight
+            if (Math.abs(w - w0) < 6 && Math.abs(hh - h0) < 6) return
+            const id = ++sizeAnim, MS = 440, t0 = performance.now()
+            quietUntil = t0 + MS + 250
+            const step = (now) => {
+                if (id !== sizeAnim) return                                          // a newer change took over
+                const t = Math.min(1, (now - t0) / MS), e = easeBounce(t)
+                win.style.width = Math.max(220, Math.min(maxW, Math.round(w0 + (w - w0) * e))) + 'px'
+                win.style.height = Math.max(140, Math.min(maxH, Math.round(h0 + (hh - h0) * e))) + 'px'
+                if (follow) feed.scrollTop += box.getBoundingClientRect().top - feed.getBoundingClientRect().top - 6      // keeps the clicked message at the top
+                if (t < 1) requestAnimationFrame(step)
+                else { win.style.width = w + 'px'; win.style.height = hh + 'px'; layout.feed = { x: win.offsetLeft, y: win.offsetTop, w: win.offsetWidth, h: win.offsetHeight }; saveLayout() }
             }
-            requestAnimationFrame(follow)
-        })
+            requestAnimationFrame(step)
+        }
+        // the biggest message that is (even partly) in view right now
+        function biggestInView() {
+            const fr = feed.getBoundingClientRect()
+            let best = null, area = 0
+            for (const m of feed.querySelectorAll('.msg')) {
+                const r = m.getBoundingClientRect()
+                if (r.bottom <= fr.top + 4 || r.top >= fr.bottom - 4) continue
+                const a = m.offsetWidth * m.offsetHeight
+                if (a > area) { area = a; best = m }
+            }
+            return best
+        }
+        function fitVisible() {
+            if (!autoResize) return
+            clearTimeout(fitTimer)
+            fitTimer = setTimeout(() => { const box = biggestInView(); if (box && autoResize) fitFeedTo(box, false) }, 140)
+        }
+        fitFeed = (box) => (box ? fitFeedTo(box) : fitVisible())
+        feed.addEventListener('scroll', () => { if (autoResize && performance.now() > quietUntil) fitVisible() }, { passive: true })
         addLine('Now entering ', me.name + ' (you)')
         for (const m of history || []) feed.appendChild(messageNode(m))
         feed.scrollTop = feed.scrollHeight
@@ -581,9 +697,9 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         miniTimer = setTimeout(() => { mini.style.opacity = '0' }, MINI_SECONDS * 1000)
     }
     function addToFeed(node) {
-        const atEnd = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 40
         feed.appendChild(node)
-        if (atEnd) feed.scrollTop = feed.scrollHeight
+        if (autoResize && fitFeed) setTimeout(() => fitFeed(null), 60)
+        if (autoScroll) { feed.scrollTop = feed.scrollHeight; requestAnimationFrame(() => { if (autoScroll) feed.scrollTop = feed.scrollHeight }) }
     }
     // the same drawing without the empty space around it (for the compact feed and the speech bubbles)
     function cropDrawing(img) {
@@ -601,16 +717,40 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             return out.toDataURL('image/png')
         } catch (e) { return null }
     }
+    // ---- every save asks for a name first (Enter = save, Esc / Cancel = don't) ----
+    function askName(title, def) {
+        return new Promise((resolve) => {
+            const back = h('div', 'askback'), box = h('div', 'ctx ask')
+            const input = h('input', 'askin', { type: 'text', maxLength: 40, value: def || '', spellcheck: false, autocomplete: 'off' })
+            const ok = h('button', 'ctxbtn', { type: 'button', text: 'Save' }), no = h('button', 'ctxbtn', { type: 'button', text: 'Cancel' })
+            box.append(h('div', 'ctxhead', { text: title }), input, h('div', 'askrow', {}, [ok, no]))
+            let done = false
+            const end = (v) => { if (done) return; done = true; back.remove(); box.remove(); resolve(v) }
+            ok.addEventListener('click', (e) => { e.stopPropagation(); end(input.value.trim() || (def || 'drawing')) })
+            no.addEventListener('click', (e) => { e.stopPropagation(); end(null) })
+            back.addEventListener('mousedown', (e) => { e.stopPropagation(); end(null) })
+            for (const t of ['pointerdown', 'mousedown', 'contextmenu', 'click']) box.addEventListener(t, (ev) => { ev.stopPropagation(); if (t === 'contextmenu') ev.preventDefault() })
+            input.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); end(input.value.trim() || (def || 'drawing')) } else if (e.key === 'Escape') { e.preventDefault(); end(null) } })
+            input.addEventListener('keyup', (e) => e.stopPropagation())
+            shadow.append(back, box)
+            input.focus(); input.select()
+        })
+    }
+    const fileSafe = (name, fallback) => String(name || '').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '_').slice(0, 40) || fallback
     // ---- right-click a message (anybody's): save it to your saved drawings, or to your computer ----
     let ctxMenu = null
     function closeCtx() { if (ctxMenu) { ctxMenu.remove(); ctxMenu = null } }
-    function saveMessageToChat(m) {
+    async function saveMessageToChat(m) {
+        const name = await askName('Name this drawing', m.name ? m.name + ' drawing' : 'drawing')
+        if (name === null) return
         const list = loadSaved()
-        list.unshift({ img: m.img, at: Date.now() })
+        list.unshift({ img: m.img, at: Date.now(), name })
         while (list.length > MAX_SAVED) list.pop()
         if (storeSaved(list)) { showError('Saved to your saved drawings.', true); fillSavedWindow() }
     }
-    function saveMessageToComputer(m) {
+    async function saveMessageToComputer(m) {
+        const chosen = await askName('Name the file', m.name ? m.name + ' drawing' : 'drawing')
+        if (chosen === null) return
         const im = new Image()
         im.onload = () => {
             const sc = Math.max(1, Math.min(6, Math.round(600 / Math.max(im.naturalWidth, im.naturalHeight))))   // little pixels, so it is saved bigger (still crisp)
@@ -620,7 +760,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             c.toBlob((b) => {
                 if (!b) return
                 const a = document.createElement('a'); a.href = URL.createObjectURL(b)
-                a.download = 'chat-' + String(m.name || 'message').replace(/[^\w-]+/g, '_').slice(0, 24) + '-' + Date.now() + '.png'
+                a.download = fileSafe(chosen, 'drawing') + '.png'
                 shadow.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000)
                 showError('Saved to your computer.', true)
             }, 'image/png')
@@ -656,7 +796,8 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             img.addEventListener('load', () => {
                 if (small) { if (!img.dataset.cropped) { img.dataset.cropped = '1'; const c = cropDrawing(img); if (c) { img.src = c; return } } mini.scrollTop = mini.scrollHeight; return }
                 img.style.width = img.naturalWidth * k + 'px'; img.style.height = img.naturalHeight * k + 'px'   // same size as it was drawn
-                if (feed && feed.scrollHeight - feed.scrollTop - feed.clientHeight < k * img.naturalHeight + 200) feed.scrollTop = feed.scrollHeight
+                if (feed && autoResize && fitFeed && feed.contains(box)) fitFeed(null)
+                if (feed && autoScroll) feed.scrollTop = feed.scrollHeight      // (a drawing grows the feed once it has loaded)
             })
             img.src = m.img
             box.appendChild(img)
@@ -789,7 +930,14 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
                 return
             }
             let data = null
-            for (const src of all.filter((t) => t && (t.tagName === 'CANVAS' || (t.tagName === 'IMG' && t.complete)) && t !== grid)) {
+            // the pictures inside the top window under the pointer (found by where they are: the drawing canvases ignore the mouse, so
+            // elementsFromPoint never lists them, and the 3D canvas under the windows must never be mistaken for one of them)
+            const topWin = all.find((t) => t.classList && (t.classList.contains('win') || t.classList.contains('mini')))
+            const inWin = [...topWin.querySelectorAll('canvas, img')].reverse().filter((t) => {
+                if (t === grid || (t.closest && t.closest('.loupe')) || (t.tagName === 'IMG' && !t.complete)) return false
+                const r = t.getBoundingClientRect(); return px >= r.left && px < r.right && py >= r.top && py < r.bottom
+            })
+            for (const src of inWin) {
                 const r = src.getBoundingClientRect(), w = src.width || src.naturalWidth, hh = src.height || src.naturalHeight
                 const x = Math.floor((px - r.left) * w / r.width), y = Math.floor((py - r.top) * hh / r.height), half = LOUPE_N >> 1
                 try {
@@ -799,6 +947,18 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
                     if (d[((half * LOUPE_N) + half) * 4 + 3] > 0 || !data) data = d
                     if (d[((half * LOUPE_N) + half) * 4 + 3] > 0) break
                 } catch (err) { /* a picture we may not read */ }
+            }
+            if (!data || data[(((LOUPE_N >> 1) * LOUPE_N) + (LOUPE_N >> 1)) * 4 + 3] === 0) {      // plain parts of a window (its background, bars, buttons): the colour it is painted with
+                for (const t of all) {
+                    if (t.closest && t.closest('.loupe')) continue
+                    const m = /rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)/.exec(getComputedStyle(t).backgroundColor || '')
+                    if (m && (m[4] === undefined || +m[4] > 0.5)) {
+                        const flat = new Uint8ClampedArray(LOUPE_N * LOUPE_N * 4)
+                        for (let i = 0; i < LOUPE_N * LOUPE_N; i++) { flat[i * 4] = +m[1]; flat[i * 4 + 1] = +m[2]; flat[i * 4 + 2] = +m[3]; flat[i * 4 + 3] = 255 }
+                        data = flat; break
+                    }
+                    if (t === topWin) break
+                }
             }
             drawGrid(data)
             requestAnimationFrame(sample)
@@ -829,6 +989,8 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     let caretOn = true, caretTimer = null
     let focused = false      // keys go to the message only after you click in this window
     let tabWidth = 40
+    const msgView = { k: 1, x: 0, y: 0 }          // the Message window's zoom (mouse wheel) and where the picture is moved to (right / middle drag)
+    let zoomBadge = null
     let pw = DRAW_W, ph = DRAW_H      // size of the drawing (little pixels); follows the size of the Message window
     let myTab = null, nameBtn = null, renamingFrom = null, toolsEl = null
 
@@ -850,7 +1012,9 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         inkCtx = ink.getContext('2d', { willReadFrequently: true })
         wordsCtx = words.getContext('2d')
         const tab = h('span', 'tab', { text: me.name, style: { '--c': colorOf(me.color) } })
-        paper.append(ink, words, tab)
+        zoomBadge = h('span', 'zoombadge')
+        paper.append(ink, words, tab, zoomBadge)
+        ink.title = 'mouse wheel zooms, right-drag moves the picture (Shift + wheel: pen size)'
         words.style.pointerEvents = 'none'
         myTab = tab
         tab.classList.add('mine'); tab.title = 'click to change your name'
@@ -1057,6 +1221,17 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             render()
         }
         for (const c of [ink, words]) { c.style.width = pw * k + 'px'; c.style.height = ph * k + 'px' }
+        applyMsgZoom()
+    }
+    // zoom for the Message window, like the Character boxes: wheel = zoom round the pointer, right / middle drag = move the picture
+    function applyMsgZoom() {
+        if (!paper || !ink) return
+        const v = msgView, w = pw * k, hh = ph * k
+        v.x = Math.min(0, Math.max(v.x, w * (1 - v.k))); v.y = Math.min(0, Math.max(v.y, hh * (1 - v.k)))      // (never show empty space beside the picture)
+        const on = v.k > 1.001
+        paper.classList.toggle('zoomed', on)
+        for (const c of [ink, words]) c.style.transform = on ? `translate(${v.x}px, ${v.y}px) scale(${v.k})` : ''
+        if (zoomBadge) zoomBadge.textContent = '\u00D7' + (Math.round(v.k * 10) / 10)
     }
 
     function stamp(g, x, y, size) {
@@ -1124,6 +1299,18 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         const size = () => (tool.mode === 'eraser' ? tool.size * 2 + 2 : tool.size)
         const pickUp = (t, p) => { drag = { t, dx: t.x - p[0], dy: t.y - p[1], moved: false }; paper.style.setProperty('--grab', '1') }
 
+        // right / middle button drag moves the zoomed picture about
+        let pan = null
+        ink.addEventListener('contextmenu', (e) => e.preventDefault())
+        ink.addEventListener('pointerdown', (e) => {
+            if (e.pointerType === 'mouse' && (e.button === 1 || e.button === 2)) {
+                e.preventDefault(); ink.setPointerCapture(e.pointerId)
+                pan = { x: e.clientX, y: e.clientY, vx: msgView.x, vy: msgView.y }
+            }
+        })
+        ink.addEventListener('pointermove', (e) => { if (!pan) return; msgView.x = pan.vx + e.clientX - pan.x; msgView.y = pan.vy + e.clientY - pan.y; applyMsgZoom() })
+        const endPan = () => { pan = null }
+        ink.addEventListener('pointerup', endPan); ink.addEventListener('pointercancel', endPan)
         ink.addEventListener('pointerdown', (e) => {
             if (e.button !== 0 && e.pointerType === 'mouse') return
             e.preventDefault()
@@ -1193,7 +1380,17 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         }
         ink.addEventListener('pointermove', ringAt); ink.addEventListener('pointerenter', ringAt); ink.addEventListener('pointerleave', hideRing)
         ink.addEventListener('wheel', (e) => {
-            if (!e.shiftKey) return
+            if (!e.shiftKey) {                          // plain wheel: zoom in / out around the pointer
+                e.preventDefault()
+                const v = msgView, r = paper.getBoundingClientRect()
+                const cx = e.clientX - r.left - 2, cy = e.clientY - r.top - 2         // (2 = the border)
+                const kk = Math.min(16, Math.max(1, v.k * (e.deltaY < 0 ? 1.25 : 0.8)))
+                const u = (cx - v.x) / v.k, w2 = (cy - v.y) / v.k                      // the spot under the pointer stays under the pointer
+                v.x = cx - u * kk; v.y = cy - w2 * kk; v.k = Math.abs(kk - 1) < 0.06 ? 1 : kk
+                if (v.k === 1) { v.x = 0; v.y = 0 }
+                applyMsgZoom(); ringAt(e)
+                return
+            }
             e.preventDefault()
             const d = wheelAmount(e); if (!d) return
             const step = Math.max(1, Math.round(tool.size * 0.15))                      // bigger pens change faster
@@ -1317,11 +1514,13 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     // ---- saved drawings (kept in this browser) ----
     const loadSaved = () => { try { return JSON.parse(localStorage.getItem(SAVED_KEY) || '[]') } catch (e) { return [] } }
     const storeSaved = (list) => { try { localStorage.setItem(SAVED_KEY, JSON.stringify(list)); return true } catch (e) { showError('No room left to save drawings: delete some old ones.'); return false } }
-    function saveDrawing() {
+    async function saveDrawing() {
         const b = bake()
         if (!b) { showError('Draw or write something first.'); return }
+        const name = await askName('Name this drawing', 'drawing')
+        if (name === null) return
         const list = loadSaved()
-        list.unshift({ img: b.url, at: Date.now() })
+        list.unshift({ img: b.url, at: Date.now(), name })
         while (list.length > MAX_SAVED) list.pop()
         if (storeSaved(list)) showError('Saved! Open your saved drawings to use it again.', true); fillSavedWindow()
     }
@@ -1353,7 +1552,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         const grid = h('div', 'saved')
         list.forEach((item) => {
             const del = h('b', '', { text: '×', title: 'delete' })
-            const cell = h('div', '', { title: new Date(item.at).toLocaleString() }, [h('img', '', { src: item.img, alt: 'saved drawing' }), del])
+            const cell = h('div', '', { title: (item.name ? item.name + ' - ' : '') + new Date(item.at).toLocaleString() }, [h('img', '', { src: item.img, alt: item.name || 'saved drawing' }), ...(item.name ? [h('i', '', { text: item.name })] : []), del])
             let clickTimer = null
             cell.addEventListener('click', (e) => {
                 if (e.composedPath().includes(del)) return
@@ -1397,30 +1596,43 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         back:  { hair: [0, 8], head: [52, 31], armL: [16, 70], torso: [52, 68], armR: [92, 70], legL: [52, 108], legR: [71, 108] },
     }
     // The hair box can be made bigger (drag its edges): hairBox = [how much wider on each side, taller on top, longer at the bottom] in little pixels.
-    // The usual size fits beside the head; a bigger one gets a row of its own above the body.
-    let hairBox = [0, 0, 0]
+    // The usual size sits over the right arm; a bigger one gets a column of its own beside the body (lined up so the hair box's head is the body's head).
+    let hairBox = [0, 0, 0], ghostOn = false          // ghostOn: the faint copy of the head in the hair box (off until you turn it on)
+    const HAIR_LIMITS = [20, 20, 70]                 // the most the hair box can grow: each side, on top, at the bottom (width 88 and height 130 at most)
     const hairW = () => PART_SIZES.hair[0] + 2 * hairBox[0], hairH = () => PART_SIZES.hair[1] + hairBox[1] + hairBox[2]
     const hairOff = () => [HAIR_OFFSET[0] + hairBox[0], HAIR_OFFSET[1] + hairBox[1]]           // where the head's top left corner is, in the hair box
     const hairKey = () => hairBox.join(',')
-    const hairStacked = () => hairW() > 50 || hairH() > 58
-    // a bigger hair box stands in a column of its own, completely left of the body (so the body never has to shrink to make room for long hair)
-    const charW = () => (hairStacked() ? hairW() + 144 : 142)
-    const charH = () => (hairStacked() ? Math.max(130, hairH() + 32) : 156)
-    const CHAR_ZOOM_CAP = 10, CHAR_ZOOM_BASE = 4.5                    // the pictures are never drawn smaller than the base zoom (the window cannot be made smaller than that needs)
-    // the smallest the Character window may be: all the boxes in view at the base zoom, plus the tools / buttons round them
-    function charWinMin() {
-        const win = windows.character
-        if (!win || !charStage || !charStage.clientWidth) return null
-        return [Math.ceil(charW() * CHAR_ZOOM_BASE) + win.offsetWidth - charStage.clientWidth + 2, Math.ceil(charH() * CHAR_ZOOM_BASE) + win.offsetHeight - charStage.clientHeight + 2]
+    // ---- accessories: up to 3 little drawings (24 x 24), each anchored to a body part (hold the anchor button and drag it over the body) ----
+    const ACC_N = 3, ACC_W = 24, ACC_H = 24, ACC_PARTS = ['head', 'torso', 'armR', 'armL', 'legR', 'legL']
+    const ACC_M = 64, ACC_SMIN = 0.5, ACC_SMAX = 2.5            // an accessory can be scaled from half to two and a half times (ACC_M: how far it may hang over a part's edge)
+    const accCanvas = [], accBack = [], accDef = []   // accCanvas = what it looks like from the front, accBack = from behind; accDef[i] = { part, x, y, both, scale, mirror } (x, y: top left on the part's FRONT picture; both: also seen from behind; mirror: the back follows the front)
+    for (let i = 0; i < ACC_N; i++) {
+        const c = document.createElement('canvas'), b = document.createElement('canvas'); c.width = b.width = ACC_W; c.height = b.height = ACC_H
+        accCanvas.push(c); accBack.push(b); accDef.push({ part: null, x: 0, y: 0, both: true, scale: 1, mirror: true, over: true })
     }
-    const sizeOfPart = (p) => (p === 'hair' ? [hairW(), hairH()] : PART_SIZES[p])
-    function charLayoutFor(side) {
+    function accMirrorFront(i) { const b = accBack[i], g = b.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, ACC_W, ACC_H); g.setTransform(-1, 0, 0, 1, ACC_W, 0); g.drawImage(accCanvas[i], 0, 0); g.setTransform(1, 0, 0, 1, 0, 0) }
+    const accEmpty = (i) => !hasInk(accCanvas[i]) && !hasInk(accBack[i])
+    const accPicOf = (i, side) => (side === 'front' ? accCanvas[i] : accBack[i])
+    // where the parts sit (little pixels), counted from the body's top left corner (the right arm's left edge, the head's top)
+    const BODY_X0 = 16, HEAD_Y0 = 31, BODY_W = 108, BODY_H = 113
+    const PAD = { l: 6, t: 6, r: 6, b: 6 }          // pixels kept free round the boxes (the hair box's drag handles and labels live there)
+    function charLayoutFor(side) {                       // the body parts only (the hair has its own window)
         const base = CHAR_LAYOUT[side], out = {}
-        if (!hairStacked()) { for (const p in base) out[p] = [base[p][0] + 14, base[p][1] + 8]; return out }
-        const dx = hairW() + 16                           // the body starts after the hair column (and its right drag handle)
-        for (const p in base) out[p] = p === 'hair' ? [14, 14] : [base[p][0] + dx, base[p][1] - 23]
+        for (const p in base) out[p] = [base[p][0] - BODY_X0, base[p][1] - HEAD_Y0]
         return out
     }
+    const charUnits = () => ({ w: BODY_W, h: BODY_H, padW: PAD.l + PAD.r, padH: PAD.t + PAD.b })
+    const CHAR_ZOOM_CAP = 8, CHAR_ZOOM_BASE = 4.5                    // the pictures are never drawn smaller than the base zoom (the window cannot be made smaller than that needs) or bigger than the cap
+    const charContentPx = (z) => { const u = charUnits(); return [Math.ceil(u.w * z + u.padW), Math.ceil(u.h * z + u.padH)] }
+    // the smallest / biggest the Character window may be: all the boxes in view at the base zoom, and no more room than the cap zoom needs
+    function charWinLimits(z) {
+        const win = windows.character
+        if (!win || !charStage || !charStage.clientWidth) return null
+        const c = charContentPx(z), chromeW = win.offsetWidth - charStage.clientWidth + 2, chromeH = win.offsetHeight - charStage.clientHeight + 2
+        return [c[0] + chromeW, c[1] + chromeH]
+    }
+    const charWinMin = () => charWinLimits(CHAR_ZOOM_BASE)
+    const sizeOfPart = (p) => (p === 'hair' ? [hairW(), hairH()] : PART_SIZES[p])
     const charCanvas = { front: {}, back: {} }
     for (const side of ['front', 'back']) for (const p of PARTS) { const c = document.createElement('canvas'); [c.width, c.height] = PART_SIZES[p]; charCanvas[side][p] = c }
     // make the hair pictures a new size, keeping every drawn pixel where it is on the head
@@ -1437,7 +1649,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     }
     // mirrorBack: the back is the front turned round, kept up to date as you draw the front (the toggle top right).
     // Drawing on the back yourself turns it off. backEdited is only kept so older saves / files still load.
-    let mirrorBack = true, mirrorTog = null, charPeek = null
+    let mirrorBack = true, mirrorTog = null, hairMirTog = null, charPeek = null, accRefresh = null, accSel = 0
     let backEdited = {}, charSide = 'front', charZoom = 4, charUndo = [], charFocused = false, charBtn = null
     const charUnlocked = () => { try { return localStorage.getItem(CHAR_ON_KEY) === '1' } catch (e) { return false } }
     const drawUrl = (canvas, url) => new Promise((resolve) => {
@@ -1456,6 +1668,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     function setMirror(on, note) {
         mirrorBack = on
         if (mirrorTog) mirrorTog.classList.toggle('on', on)
+        if (hairMirTog) hairMirTog.classList.toggle('on', on)
         if (note) showCharNote(note, on)
     }
     function mirrorPart(p) {
@@ -1468,17 +1681,44 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         const out = { front: {}, back: {} }
         for (const side of ['front', 'back']) for (const p of PARTS) if (hasInk(charCanvas[side][p])) out[side][p] = charCanvas[side][p].toDataURL('image/png')
         if (hairBox.some((n) => n > 0)) out.hairBox = hairBox.slice()
+        const acc = []
+        for (let i = 0; i < ACC_N; i++) if (!accEmpty(i)) acc.push(packAcc(i))
+        if (acc.length) out.acc = acc
         return out
+    }
+    const packAcc = (i) => { const d = accDef[i]; const o = { i, part: d.part, x: d.x, y: d.y, both: d.both, scale: d.scale, mirror: d.mirror, over: d.over }; if (hasInk(accCanvas[i])) o.img = accCanvas[i].toDataURL('image/png'); if (hasInk(accBack[i])) o.imgBack = accBack[i].toDataURL('image/png'); return o }
+    // puts a saved accessory (from a character or an accessory file) into slot i
+    async function loadAcc(i, a) {
+        const ok = a && typeof a === 'object'
+        const part = ok && ACC_PARTS.includes(a.part) ? a.part : null
+        const scale = Math.max(ACC_SMIN, Math.min(ACC_SMAX, Math.round((Number(ok && a.scale) || 1) * 4) / 4))
+        accDef[i] = { part, scale, both: !ok || a.both !== false, mirror: !ok || a.mirror !== false, over: !ok || a.over !== false, x: 0, y: 0 }
+        if (part) { accDef[i].x = Math.max(-ACC_W * scale + 4, Math.min(PART_SIZES[part][0] - 4, Math.round(Number(a.x)) || 0)); accDef[i].y = Math.max(-ACC_H * scale + 4, Math.min(PART_SIZES[part][1] - 4, Math.round(Number(a.y)) || 0)) }
+        await Promise.all([drawUrl(accCanvas[i], ok && a.img), drawUrl(accBack[i], ok && a.imgBack)])
+        if (ok && !a.imgBack && a.img && accDef[i].mirror) accMirrorFront(i)         // (older ones only had a front)
+    }
+    // puts saved hair (from a hair file) in: the hair box size and both pictures
+    async function loadHair(data) {
+        const hb = Array.isArray(data.hairBox) && data.hairBox.length === 3 ? data.hairBox.map((n) => Math.max(0, Math.round(Number(n)) || 0)) : [0, 0, 0]
+        hairBox = [Math.min(HAIR_LIMITS[0], hb[0]), Math.min(HAIR_LIMITS[1], hb[1]), Math.min(HAIR_LIMITS[2], hb[2])]
+        for (const side of ['front', 'back']) { const c = charCanvas[side].hair; c.width = hairW(); c.height = hairH() }
+        await Promise.all(['front', 'back'].map((side) => drawUrl(charCanvas[side].hair, data[side] && data[side].hair)))
+        if (typeof data.mirrorBack === 'boolean') setMirror(data.mirrorBack)
+        refreshCharWindow()
     }
     async function loadCharacter(data) {
         data = data || DEFAULT_CHARACTER
         {   // the hair box size that goes with these pictures
             const hb = Array.isArray(data.hairBox) && data.hairBox.length === 3 ? data.hairBox.map((n) => Math.max(0, Math.round(Number(n)) || 0)) : [0, 0, 0]
-            const next = [Math.min(32, hb[0]), Math.min(30, hb[1]), Math.min(100, hb[2])]
+            const next = [Math.min(HAIR_LIMITS[0], hb[0]), Math.min(HAIR_LIMITS[1], hb[1]), Math.min(HAIR_LIMITS[2], hb[2])]
             hairBox = next
             for (const side of ['front', 'back']) { const c = charCanvas[side].hair; c.width = hairW(); c.height = hairH() }
         }
         await Promise.all(['front', 'back'].flatMap((side) => PARTS.map((p) => drawUrl(charCanvas[side][p], data[side] && data[side][p]))))
+        {   // the accessories
+            const list = Array.isArray(data.acc) ? data.acc : []
+            await Promise.all(accCanvas.map((c, i) => loadAcc(i, list.find((q) => q && q.i === i))))
+        }
         // which backs are your own: as saved; for the default man every part's back is his own, except the hair (there is none)
         backEdited = typeof data.backEdited === 'object' && data.backEdited ? { ...data.backEdited } : {}
         // mirror is on unless you turned it off: the default man keeps his own back until you draw on his front
@@ -1493,7 +1733,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         try { localStorage.setItem(CHAR_KEY, JSON.stringify({ ...packed, mirrorBack })) } catch (e) { showCharNote('Could not save in this browser (no room left).'); return }
         onCharacter(packed)
         if (me) send({ t: 'skin', skin: packed })
-        showCharNote('Saved! This is you now.', true)
+        showCharNote('Saved! This is you now (body, hair and accessories).', true)
     }
 
     function unlockCharacter() {
@@ -1574,13 +1814,18 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         back.addEventListener('click', () => { charSide = 'back'; refreshCharWindow() })
         charSideBtns = { front, back }
         charTip = h('span', 'chartip', { text: "this is the back, remove the face. or don't, do you." })
-        mirrorTog = h('button', 'mirrortog' + (mirrorBack ? ' on' : ''), { type: 'button', title: 'on: the back is a mirror of the front and follows it as you draw. off: draw the back yourself' }, [h('i'), document.createTextNode('mirror back')])
+        mirrorTog = h('button', 'mirrortog' + (mirrorBack ? ' on' : ''), { type: 'button', title: 'on: whatever you draw on the front is mirrored onto the back as you draw it. off: draw the back yourself' }, [h('i'), document.createTextNode('mirror back')])
         mirrorTog.addEventListener('click', () => {
             if (mirrorBack) { setMirror(false, 'Mirror off: the back stays as it is.'); return }
-            pushCharUndoAll(); mirrorAll(); setMirror(true, 'Mirror on: the back copies the front.'); refreshCharWindow()
+            setMirror(true, 'Mirror on: what you draw on the front is mirrored onto the back as you draw.')      // (it only follows new strokes: "copy back" copies everything at once)
+        })
+        const copyBack = h('button', 'copyback', { type: 'button', text: 'copy back', title: 'copy the whole front onto the back at once (mirrored). Undo with Ctrl+Z' })
+        copyBack.addEventListener('click', () => {
+            pushCharUndoAll(); mirrorAll(); refreshCharWindow()
+            showCharNote('Copied the whole front onto the back.', true)
         })
         charExtra = h('span')
-        const head = h('div', 'charhead', {}, [front, back, charTip, mirrorTog])
+        const head = h('div', 'charhead', {}, [front, back, charTip, h('span', 'mirrorgroup', {}, [copyBack, mirrorTog])])
         charStage = h('div', 'charstage')
         const save = h('button', 'btn', { type: 'button', text: 'Save' }), def = h('button', 'btn', { type: 'button', text: 'Default man' })
         save.addEventListener('click', saveCharacter)
@@ -1588,9 +1833,11 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         charNoteEl = h('span', 'charnote')
         const saveFile = h('button', 'btn', { type: 'button', text: 'Save file', title: 'download this character to keep or share' })
         const loadFile = h('button', 'btn', { type: 'button', text: 'Load file', title: 'open a character file' })
-        saveFile.addEventListener('click', () => {
+        saveFile.addEventListener('click', async () => {
+            const chosen = await askName('Name this character file', (me && me.name) || 'character')
+            if (chosen === null) return
             const blob = new Blob([JSON.stringify({ kind: 'glasshead-character', version: 1, ...packCharacter(), mirrorBack })], { type: 'application/json' })
-            const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = ((me && me.name) || 'character').replace(/[^A-Za-z0-9_-]+/g, '_') + '.character.json'
+            const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fileSafe(chosen, 'character') + '.character.json'
             document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000)
         })
         loadFile.addEventListener('click', () => {
@@ -1609,7 +1856,11 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             })
             input.click()
         })
-        const foot = h('div', 'charfoot', {}, [charNoteEl, loadFile, saveFile, def, save])
+        const accBtn = h('button', 'btn accbtn', { type: 'button', text: 'accessories', title: 'draw accessories and pin them anywhere on your body' })
+        accBtn.addEventListener('click', toggleAccWindow)
+        const hairBtn = h('button', 'btn accbtn', { type: 'button', text: 'hair', title: 'draw your hair in its own window' })
+        hairBtn.addEventListener('click', toggleHairWindow)
+        const foot = h('div', 'charfoot', {}, [charNoteEl, hairBtn, accBtn, loadFile, saveFile, def, save])
         const main = h('div', 'charmain', {}, [head, charStage, foot])
         body.append(tools, main)
         syncTools()
@@ -1625,8 +1876,9 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     function buildStage() {
         if (!charStage) return
         charStage.textContent = ''
-        charBoxes = {}
+        { const keep = charBoxes.hair; charBoxes = {}; if (keep) charBoxes.hair = keep }
         for (const p of PARTS) {
+            if (p === 'hair') continue
             const label = p === 'hair' ? 'hair (optional, shows over the head)' : p === 'head' ? 'head' : { head: 'head', torso: 'body', armR: 'right arm', armL: 'left arm', legR: 'right leg', legL: 'left leg' }[p]
             const box = h('div', 'charbox' + (p === 'hair' ? ' hairbox' : p === 'head' ? ' headbox' : ''), { title: label + ' (mouse wheel zooms, right-drag moves)' }, [h('span', 'charlabel', { text: label }), h('span', 'zoombadge')])
             const overlay = p === 'head' ? h('canvas', 'charover', { width: PART_SIZES.hair[0], height: PART_SIZES.hair[1] }) : null   // the hair, shown over the head
@@ -1634,9 +1886,20 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             wireCharBox(p, box)
             charStage.appendChild(box)
         }
+        refreshCharWindow()
+    }
+    // ---- the Hair window (the same way of working as the Accessories window: its own window, front / back, zoom with the wheel) ----
+    let hairStage = null, hairZoom = 4, hairSideBtns = null
+    const HAIR_PAD = 20                           // room round the hair box for its drag handles
+    function buildHairStage(stage) {
+        stage.textContent = ''
+        const box = h('div', 'charbox hairbox', { title: 'hair (mouse wheel zooms, right-drag moves)' }, [h('span', 'charlabel', { text: 'hair (shows over the head)' }), h('span', 'zoombadge')])
+        charBoxes.hair = { box, overlay: null }
+        wireCharBox('hair', box)
+        stage.appendChild(box)
+        // drag the edges of the hair box: the sides make it wider (both sides together), the top taller, the bottom longer (hanging hair)
         // drag the edges of the hair box: the sides make it wider (both sides together), the top taller, the bottom longer (hanging hair)
         hairHandles = {}
-        const LIMITS = [32, 30, 100]
         for (const edge of ['left', 'right', 'top', 'bottom']) {
             const hd = h('div', 'hairh ' + (edge === 'left' || edge === 'right' ? 'hx' : 'hy'), { title: 'drag to make the hair box ' + (edge === 'top' ? 'taller' : edge === 'bottom' ? 'longer (for hanging hair)' : 'wider') })
             hairHandles[edge] = hd
@@ -1650,75 +1913,250 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
                     const d = edge === 'left' ? lastX - ev.clientX : edge === 'right' ? ev.clientX - lastX : edge === 'top' ? lastY - ev.clientY : ev.clientY - lastY
                     lastX = ev.clientX; lastY = ev.clientY
                     acc += d
-                    const steps = Math.trunc(acc / charZoom)
+                    const steps = Math.trunc(acc / hairZoom)
                     if (!steps) return
-                    acc -= steps * charZoom
-                    const next = hairBox.slice(); next[idx] = Math.max(0, Math.min(LIMITS[idx], next[idx] + steps))
+                    acc -= steps * hairZoom
+                    const next = hairBox.slice(); next[idx] = Math.max(0, Math.min(Math.max(HAIR_LIMITS[idx], hairBox[idx]), next[idx] + steps))      // (a bigger box saved before the limits were set keeps its size, it can only be made smaller)
                     if (next[idx] === hairBox[idx]) return
                     setHairBox(next)
-                    layoutChar()
+                    refreshHairWindow(); refreshCharWindow()
                 }
                 const up = () => {
                     hd.classList.remove('on'); hd.removeEventListener('pointermove', move); hd.removeEventListener('pointerup', up); hd.removeEventListener('pointercancel', up)
-                    layoutChar()
+                    refreshHairWindow(); refreshCharWindow()
                 }
                 hd.addEventListener('pointermove', move); hd.addEventListener('pointerup', up); hd.addEventListener('pointercancel', up)
             })
-            charStage.appendChild(hd)
+            stage.appendChild(hd)
         }
-        refreshCharWindow()
+    }
+    function refreshHairWindow() {
+        const win = windows.hair, entry = charBoxes.hair
+        if (!win || !hairStage || !entry) return
+        hairSideBtns.front.classList.toggle('on', charSide === 'front'); hairSideBtns.back.classList.toggle('on', charSide === 'back')
+        const w2 = hairStage.clientWidth, h2 = hairStage.clientHeight
+        hairZoom = Math.max(1.5, Math.min(10, Math.floor(Math.min((w2 - 2 * HAIR_PAD) / hairW(), (h2 - 2 * HAIR_PAD) / hairH()) * 4) / 4))
+        const z = hairZoom, w = hairW(), hh = hairH(), left = Math.max(HAIR_PAD, Math.round((w2 - w * z) / 2)), top = HAIR_PAD
+        const c = charCanvas[charSide].hair, view = viewOf('hair'), k = view.k
+        entry.box.style.left = left + 'px'; entry.box.style.top = top + 'px'; entry.box.style.width = w * z + 'px'; entry.box.style.height = hh * z + 'px'
+        view.x = Math.min(0, Math.max(view.x, w * z * (1 - k))); view.y = Math.min(0, Math.max(view.y, hh * z * (1 - k)))
+        entry.box.style.setProperty('--z', z * k + 'px')
+        entry.box.classList.toggle('zoomed', k > 1.001)
+        entry.box.style.backgroundPosition = k > 1.001 ? `${view.x}px ${view.y}px, ${view.x}px ${view.y}px` : ''
+        entry.box.querySelector('.zoombadge').textContent = '\u00D7' + (Math.round(k * 10) / 10)
+        positionHairHandles(left, top, w * z, hh * z)
+        if (c.parentNode !== entry.box) { entry.box.querySelectorAll('canvas.part').forEach((n) => n.remove()); c.className = 'part'; entry.box.insertBefore(c, entry.box.firstChild) }
+        if (k > 1.001) { c.style.width = w * z * k + 'px'; c.style.height = hh * z * k + 'px'; c.style.left = view.x + 'px'; c.style.top = view.y + 'px' }
+        else { c.style.width = c.style.height = c.style.left = c.style.top = '' }
+        drawHairGuides(entry, z, k, view)
+    }
+    function toggleHairWindow() {
+        if (windows.hair) { closeWindow('hair'); return }
+        const W = window.innerWidth, H = window.innerHeight
+        const { win, body } = makeWindow('hair', 'Hair', 'hairwin', () => ({ x: Math.max(10, W - 920), y: 10, w: 440, h: Math.min(660, H - 20) }),
+            { resize: [330, 400], onResize: () => refreshHairWindow(), onClose: () => closeWindow('hair') })
+        const tools = h('div', 'tools chartools')
+        const tb = (label, title, fn) => { const b = h('button', 'tool', { type: 'button', title, text: label }); b.addEventListener('click', fn); tools.appendChild(b); return b }
+        const pen = tb('', 'pen', () => { charMode = 'pen'; syncTools() }); pen.appendChild(icon('pen'))
+        const eraser = tb('', 'eraser', () => { charMode = 'eraser'; syncTools() }); eraser.appendChild(icon('eraser'))
+        const fill = tb('', 'fill', () => { charMode = 'fill'; syncTools() }); fill.appendChild(icon('fill'))
+        const size = tb('\u25CF', 'pen size', () => hairPop('size'))
+        const colour = tb('', 'colour', () => hairPop('color')); const sw = h('span', 'sw'); colour.appendChild(sw)
+        const pickBtn = tb('', 'colour picker: take the colour of anything on the screen (the windows or the 3D world)', () => pickColour(syncTools)); pickBtn.appendChild(icon('picker'))
+        const syncTools = () => {
+            pen.classList.toggle('on', charMode === 'pen'); eraser.classList.toggle('on', charMode === 'eraser'); fill.classList.toggle('on', charMode === 'fill')
+            fill.style.setProperty('--fill', tool.color); pickBtn.style.setProperty('--pick', tool.color); sw.style.setProperty('--cur', tool.color)
+            size.style.fontSize = Math.round(7 + charSize * 1.4) + 'px'
+        }
+        let pop = null
+        function hairPop(kind) {
+            const same = pop && pop.dataset.kind === kind
+            if (pop) { pop.remove(); pop = null }
+            if (same) return
+            pop = h('div', 'pop'); pop.dataset.kind = kind
+            if (kind === 'color') buildColorPicker(pop, syncTools)
+            else {
+                const range = h('input', '', { type: 'range', min: '1', max: '12', value: String(Math.min(12, charSize)) }), num = h('span', 'sizenum', { text: String(charSize) })
+                range.addEventListener('input', () => { charSize = +range.value; num.textContent = range.value; syncTools(); penBus.dispatchEvent(new Event('char')) })
+                pop.append(h('label', '', {}, [document.createTextNode('Pen size (little pixels)'), num]), range)
+            }
+            win.appendChild(pop); requestAnimationFrame(() => growFor(pop))
+        }
+        win.addEventListener('pointerdown', (e) => { const path = e.composedPath(); if (pop && !path.includes(pop) && !path.includes(colour) && !path.includes(size)) { pop.remove(); pop = null } })
+        penBus.addEventListener('char', () => { if (win.isConnected) syncTools() })
+        // front / back, head ghost, copy back, mirror
+        const front = h('button', 'tab2', { type: 'button', text: 'Front' }), back = h('button', 'tab2', { type: 'button', text: 'Back' })
+        front.addEventListener('click', () => { charSide = 'front'; refreshCharWindow() }); back.addEventListener('click', () => { charSide = 'back'; refreshCharWindow() })
+        hairSideBtns = { front, back }
+        const ghostTog = h('button', 'mirrortog' + (ghostOn ? ' on' : ''), { type: 'button', title: 'show a faint copy of your head drawing in the hair box, to line the hair up' }, [h('i'), document.createTextNode('head ghost')])
+        ghostTog.style.marginLeft = '0'
+        ghostTog.addEventListener('click', () => { ghostOn = !ghostOn; ghostTog.classList.toggle('on', ghostOn); refreshCharWindow() })
+        const copyBack = h('button', 'copyback', { type: 'button', text: 'copy back', title: 'copy the front hair onto the back, mirrored' })
+        copyBack.addEventListener('click', () => { pushCharUndo('back', 'hair'); mirrorPart('hair'); refreshCharWindow() })
+        hairMirTog = h('button', 'mirrortog' + (mirrorBack ? ' on' : ''), { type: 'button', title: 'on: whatever you draw on the front is mirrored onto the back as you draw it. off: draw the back yourself (shared with the Character window)' }, [h('i'), document.createTextNode('mirror back')])
+        hairMirTog.addEventListener('click', () => { if (mirrorBack) setMirror(false); else setMirror(true) })
+        hairStage = h('div', 'charstage')
+        const tip = h('div', 'chartip', { text: 'drag the dashed box edges to make the hair bigger; wheel zooms, right-drag moves' })
+        // save / load the hair on its own as a file
+        const noteEl = h('span', 'charnote')
+        const note = (t, good) => { noteEl.textContent = t; noteEl.style.color = good ? '#1a8a3a' : '#d01020'; clearTimeout(note.t); note.t = setTimeout(() => { noteEl.textContent = '' }, 3000) }
+        const saveFile = h('button', 'btn', { type: 'button', text: 'Save file', title: 'download this hair to keep or share' })
+        const loadFile = h('button', 'btn', { type: 'button', text: 'Load file', title: 'open a hair file (it replaces your hair, front and back)' })
+        saveFile.addEventListener('click', async () => {
+            const out = { kind: 'glasshead-hair', version: 1, front: {}, back: {}, hairBox: hairBox.slice(), mirrorBack }
+            for (const side of ['front', 'back']) if (hasInk(charCanvas[side].hair)) out[side].hair = charCanvas[side].hair.toDataURL('image/png')
+            if (!out.front.hair && !out.back.hair) return note('No hair drawn yet.')
+            const chosen = await askName('Name this hair file', 'hair')
+            if (chosen === null) return
+            const blob = new Blob([JSON.stringify(out)], { type: 'application/json' })
+            const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fileSafe(chosen, 'hair') + '.hair.json'
+            document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000)
+        })
+        loadFile.addEventListener('click', () => {
+            const input = document.createElement('input'); input.type = 'file'; input.accept = '.json,application/json'
+            input.addEventListener('change', async () => {
+                const f = input.files && input.files[0]
+                if (!f || f.size > 200000) return note('That file is too big to be hair.')
+                try {
+                    const data = JSON.parse(await f.text())
+                    if (!data || data.kind !== 'glasshead-hair') throw new Error('not hair')
+                    for (const side of ['front', 'back']) { const u = data[side] && data[side].hair; if (u && !SAFE_DRAWING.test(u)) throw new Error('bad picture') }
+                    pushCharUndo('front', 'hair'); pushCharUndo('back', 'hair')
+                    await loadHair(data)
+                    note('Loaded! Press Save in the Character window to use it.', true)
+                } catch (e) { note('That is not a hair file.') }
+            })
+            input.click()
+        })
+        body.append(tools, h('div', 'charmain', {}, [h('div', 'charhead', {}, [front, back, ghostTog, h('span', 'mirrorgroup', {}, [copyBack, hairMirTog])]), hairStage, h('div', 'charfoot', {}, [noteEl, loadFile, saveFile]), tip]))
+        syncTools()
+        charReady.then(() => { buildHairStage(hairStage); refreshHairWindow() })
+    }
+    // the window is exactly as big as the boxes need at zoom z (no empty space round them)
+    function fitCharWindow(z = charZoom) {
+        const win = windows.character, lim = charWinLimits(z)
+        if (!win || !lim) return
+        win.style.width = Math.min(lim[0], window.innerWidth - win.offsetLeft - 4) + 'px'
+        win.style.height = Math.min(lim[1], window.innerHeight - win.offsetTop - 4) + 'px'
+        layoutChar()
     }
     function layoutChar() {
         if (!charStage || !windows.character) return
         const win = windows.character
-        {   // a window that is too small for the boxes (e.g. after the hair box got bigger) grows until everything is in view; it never shrinks by itself
-            const mn = charWinMin()
+        {   // a window that is too small for the boxes (e.g. after the hair box got bigger) grows until everything is in view; one that is bigger than the biggest zoom needs shrinks back
+            const mn = charWinMin(), mx = charWinLimits(CHAR_ZOOM_CAP)
             if (mn) {
                 if (win.offsetWidth < mn[0]) win.style.width = Math.min(mn[0], window.innerWidth - win.offsetLeft - 4) + 'px'
                 if (win.offsetHeight < mn[1]) win.style.height = Math.min(mn[1], window.innerHeight - win.offsetTop - 4) + 'px'
             }
+            if (mx && mn) {
+                if (win.offsetWidth > mx[0]) win.style.width = Math.max(mn[0], mx[0]) + 'px'
+                if (win.offsetHeight > mx[1]) win.style.height = Math.max(mn[1], mx[1]) + 'px'
+            }
         }
-        const w2 = charStage.clientWidth, h2 = charStage.clientHeight
-        charZoom = Math.max(CHAR_ZOOM_BASE, Math.min(CHAR_ZOOM_CAP, Math.floor(Math.min(w2 / charW(), h2 / charH()) * 4) / 4))
+        const w2 = charStage.clientWidth, h2 = charStage.clientHeight, u = charUnits()
+        charZoom = Math.max(CHAR_ZOOM_BASE, Math.min(CHAR_ZOOM_CAP, Math.floor(Math.min((w2 - u.padW) / u.w, (h2 - u.padH) / u.h) * 4) / 4))
         refreshCharWindow()
     }
-    // a small picture of the other side, put together, in the bottom right corner (click it to switch sides)
+    // ---- accessories on the pictures ----
+    // where an accessory is on the side being shown (the back is the front turned round, so its x runs the other way)
+    function accRect(i, side) {
+        const d = accDef[i]; if (!d.part) return null
+        const W = PART_SIZES[d.part][0], w = ACC_W * d.scale, hh = ACC_H * d.scale
+        return { x: side === 'front' ? d.x : W - d.x - w, y: d.y, w, h: hh }
+    }
+    const accShown = (i, side) => accDef[i].part && hasInk(accPicOf(i, side)) && (side === 'front' || accDef[i].both)
+    // draws every accessory anchored on `part` as seen from `side`, the part's top left corner being at (ox, oy) on g
+    function drawAccessories(g, side, part, ox, oy, over) {          // over: true = only the ones over the hair, false = only the ones under it, left out = all
+        for (let i = 0; i < ACC_N; i++) {
+            if (accDef[i].part !== part || !accShown(i, side) || (over !== undefined && !!accDef[i].over !== over)) continue
+            const r = accRect(i, side)
+            g.drawImage(accPicOf(i, side), ox + r.x, oy + r.y, r.w, r.h)
+        }
+    }
+    // a small picture of the other side, put together, in the bottom right corner of the body area (click it to switch sides).
+    // Exactly as wide as the figure (arm to arm) and as tall as it is: nothing more.
     function drawPeek() {
         if (!charStage) return
         if (!charPeek || !charPeek.wrap.isConnected) {
-            const c = h('canvas', '', { width: 156, height: 154 }), label = h('span')
+            const c = h('canvas', '', { width: BODY_W, height: BODY_H }), label = h('span')
             const wrap = h('div', 'charpeek', { title: 'the other side: click to draw on it' }, [label, c])
             wrap.addEventListener('click', () => { charSide = charSide === 'front' ? 'back' : 'front'; refreshCharWindow() })
             charStage.appendChild(wrap)
             charPeek = { wrap, c, label }
         }
         const other = charSide === 'front' ? 'back' : 'front'
-        // (the small picture always shows the body in the usual places, with the hair over the head)
-        const layout = CHAR_LAYOUT[other], hoY = Math.max(8, hairOff()[1] - 23 + 8), hoX = 14
-        const peekH = Math.max(154, 48 + hoY + hairBox[2] + 8)
-        charPeek.c.width = 156; charPeek.c.height = peekH
+        const bl = CHAR_LAYOUT[other], ho = hairOff()
+        const at = {}; for (const p in bl) if (p !== 'hair') at[p] = [bl[p][0] - BODY_X0, bl[p][1] - HEAD_Y0]
+        const hx = at.head[0] - ho[0], hy = at.head[1] - ho[1]                   // where the hair picture goes
+        let x0 = Math.min(0, hx), y0 = Math.min(0, hy), x1 = Math.max(BODY_W, hx + hairW()), y1 = Math.max(BODY_H, hy + hairH())
+        for (let i = 0; i < ACC_N; i++) if (accShown(i, other)) {          // (an accessory hanging off the figure widens the picture)
+            const r = accRect(i, other), o = at[accDef[i].part]
+            x0 = Math.min(x0, o[0] + r.x); y0 = Math.min(y0, o[1] + r.y); x1 = Math.max(x1, o[0] + r.x + r.w); y1 = Math.max(y1, o[1] + r.y + r.h)
+        }
+        const pw = Math.ceil(x1 - x0), ph = Math.ceil(y1 - y0)
+        charPeek.c.width = pw; charPeek.c.height = ph
         const g = charPeek.c.getContext('2d')
         g.imageSmoothingEnabled = false
-        g.clearRect(0, 0, 156, peekH)
-        for (const p of ['legR', 'legL', 'torso', 'armR', 'armL', 'head']) g.drawImage(charCanvas[other][p], layout[p][0] + hoX, layout[p][1] + hoY)
-        g.drawImage(charCanvas[other].hair, layout.head[0] + hoX - hairOff()[0], layout.head[1] + hoY - hairOff()[1])
+        g.clearRect(0, 0, pw, ph)
+        for (const p of ['legR', 'legL', 'torso', 'armR', 'armL', 'head']) { g.drawImage(charCanvas[other][p], at[p][0] - x0, at[p][1] - y0); drawAccessories(g, other, p, at[p][0] - x0, at[p][1] - y0, p === 'head' || p === 'torso' ? false : undefined) }
+        g.drawImage(charCanvas[other].hair, hx - x0, hy - y0)
+        for (const p of ['torso', 'head']) drawAccessories(g, other, p, at[p][0] - x0, at[p][1] - y0, true)          // (the ones that go over the hair)
         const s = Math.max(0.5, charZoom / 4)
-        charPeek.c.style.width = Math.round(156 * s) + 'px'; charPeek.c.style.height = Math.round(peekH * s) + 'px'
+        charPeek.c.style.width = Math.round(pw * s) + 'px'; charPeek.c.style.height = Math.round(ph * s) + 'px'
         charPeek.label.textContent = other + (other === 'back' && mirrorBack ? ' (mirrored)' : '')
+        // bottom right of the body area (there is room there: right of the legs, under the left arm)
+        const z = charZoom, bodyRight = PAD.l + BODY_W * z, bodyBottom = PAD.t + BODY_H * z
+        const pw2 = charPeek.wrap.offsetWidth, ph2 = charPeek.wrap.offsetHeight
+        // (always fully inside the stage: moved up / left when the body area reaches past the window's edge)
+        const left = Math.max(2, Math.min(bodyRight - pw2, charStage.clientWidth - pw2 - 4)), top = Math.max(2, Math.min(bodyBottom - ph2 - 6, charStage.clientHeight - ph2 - 6))
+        charPeek.wrap.style.left = Math.round(left) + 'px'; charPeek.wrap.style.top = Math.round(top) + 'px'
+        charPeek.wrap.style.right = charPeek.wrap.style.bottom = 'auto'
+    }
+    // the head's ink box (where the drawing is, in the head's picture): the hair hangs from the middle of this, so the guides use it too
+    function headInk() {
+        const c = charCanvas[charSide].head, d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data
+        let x0 = c.width, y0 = c.height, x1 = -1, y1 = -1
+        for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) if (d[(y * c.width + x) * 4 + 3] > 20) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y }
+        return x1 < 0 ? { x0: 0, y0: 0, x1: c.width - 1, y1: c.height - 1 } : { x0, y0, x1, y1 }
+    }
+    // in the hair box: a faint copy of the head, and guides that follow the head and the box as they change (centre line, middle of the head, neck)
+    function drawHairGuides(entry, z, k, view) {
+        const box = entry.box, ho = hairOff(), hb = headInk(), K = z * k
+        if (!entry.ghost) {
+            entry.ghost = h('canvas', 'hairghost', { width: PART_SIZES.head[0], height: PART_SIZES.head[1] })
+            entry.gv = h('i', 'hguide hv'); entry.gh = h('i', 'hguide hh'); entry.gn = h('i', 'hguide hn'); entry.gc = h('i', 'hguide hc')
+            box.append(entry.gv, entry.gh, entry.gn, entry.gc)
+        }
+        if (entry.ghost.parentNode !== box) box.insertBefore(entry.ghost, box.firstChild)
+        else if (box.firstChild !== entry.ghost) box.insertBefore(entry.ghost, box.firstChild)
+        const g = entry.ghost.getContext('2d')
+        g.clearRect(0, 0, entry.ghost.width, entry.ghost.height); g.drawImage(charCanvas[charSide].head, 0, 0)
+        const gs = entry.ghost.style
+        gs.display = ghostOn ? '' : 'none'
+        gs.left = view.x + ho[0] * K + 'px'; gs.top = view.y + ho[1] * K + 'px'; gs.width = PART_SIZES.head[0] * K + 'px'; gs.height = PART_SIZES.head[1] * K + 'px'
+        const cx = view.x + (ho[0] + (hb.x0 + hb.x1 + 1) / 2) * K, cy = view.y + (ho[1] + (hb.y0 + hb.y1 + 1) / 2) * K, ny = view.y + (ho[1] + hb.y1 + 1) * K
+        const W = hairW() * K, H = hairH() * K
+        Object.assign(entry.gv.style, { left: cx - 1 + 'px', top: view.y + 'px', width: '2px', height: H + 'px' })           // centre line of the head
+        Object.assign(entry.gh.style, { left: view.x + 'px', top: cy - 1 + 'px', width: W + 'px', height: '2px' })            // middle of the head (where the hair starts to swing)
+        Object.assign(entry.gn.style, { left: view.x + 'px', top: ny - 1 + 'px', width: W + 'px', height: '0px' })            // neck (where the head ends)
+        Object.assign(entry.gc.style, { left: cx - 5 + 'px', top: cy - 5 + 'px' })                                           // the head's centre
+        for (const el of [entry.gv, entry.gh, entry.gn, entry.gc]) if (el.parentNode !== box) box.appendChild(el)
     }
     function refreshCharWindow() {
-        if (!charStage || !charSideBtns) return
+        if (!charStage || !charSideBtns || !windows.character) { refreshHairWindow(); if (accRefresh) accRefresh(); return }
         drawPeek()
         charSideBtns.front.classList.toggle('on', charSide === 'front'); charSideBtns.back.classList.toggle('on', charSide === 'back')
         charTip.style.display = charExtra.style.display = charSide === 'back' ? '' : 'none'
+        refreshHairWindow()
         const z = charZoom, layout = charLayoutFor(charSide)
-        const ox = Math.max(0, (charStage.clientWidth - charW() * z) / 2)
         for (const p of PARTS) {
             const entry = charBoxes[p]
-            if (!entry) continue
+            if (!entry || p === 'hair') continue
             const [w, hh] = sizeOfPart(p), [x, y] = layout[p]
             const c = charCanvas[charSide][p]
-            entry.box.style.left = ox + x * z + 'px'; entry.box.style.top = y * z + 'px'
+            const left = PAD.l + x * z, top = PAD.t + y * z
+            entry.box.style.left = left + 'px'; entry.box.style.top = top + 'px'
             entry.box.style.width = w * z + 'px'; entry.box.style.height = hh * z + 'px'
             const view = viewOf(p), k = view.k
             view.x = Math.min(0, Math.max(view.x, w * z * (1 - k))); view.y = Math.min(0, Math.max(view.y, hh * z * (1 - k)))      // (never show empty space beside the picture)
@@ -1726,7 +2164,6 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             entry.box.classList.toggle('zoomed', k > 1.001)
             entry.box.style.backgroundPosition = k > 1.001 ? `${view.x}px ${view.y}px, ${view.x}px ${view.y}px` : ''
             entry.box.querySelector('.zoombadge').textContent = '\u00D7' + (Math.round(k * 10) / 10)
-            if (p === 'hair') positionHairHandles(ox + x * z, y * z, w * z, hh * z)
             if (c.parentNode !== entry.box) { entry.box.querySelectorAll('canvas.part').forEach((n) => n.remove()); c.className = 'part'; entry.box.insertBefore(c, entry.box.firstChild) }
             if (k > 1.001) { c.style.width = w * z * k + 'px'; c.style.height = hh * z * k + 'px'; c.style.left = view.x + 'px'; c.style.top = view.y + 'px' }
             else { c.style.width = c.style.height = c.style.left = c.style.top = '' }
@@ -1738,7 +2175,20 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
                 o.style.width = hairW() * z * k + 'px'; o.style.height = hairH() * z * k + 'px'
                 if (o.parentNode !== entry.box) entry.box.appendChild(o)
             }
+            if (ACC_PARTS.includes(p)) {         // the accessories anchored here (they may hang over the edge: a hat above the head); those under the hair go on a layer below it
+                const M = ACC_M
+                const layer = (key, cls, over) => {
+                    if (!entry[key]) { entry[key] = h('canvas', cls) }
+                    const o = entry[key], g = o.getContext('2d')
+                    if (o.width !== w + 2 * M || o.height !== hh + 2 * M) { o.width = w + 2 * M; o.height = hh + 2 * M }
+                    g.clearRect(0, 0, o.width, o.height); g.imageSmoothingEnabled = false; drawAccessories(g, charSide, p, M, M, over)
+                    o.style.left = view.x - M * z * k + 'px'; o.style.top = view.y - M * z * k + 'px'; o.style.width = (w + 2 * M) * z * k + 'px'; o.style.height = (hh + 2 * M) * z * k + 'px'
+                    if (o.parentNode !== entry.box) entry.box.appendChild(o)
+                }
+                if (p === 'head') { layer('acc', 'accover', true); layer('accUnder', 'accunder', false) } else layer('acc', 'accover', undefined)
+            }
         }
+        if (accRefresh) accRefresh()
     }
     function positionHairHandles(x, y, w, hh) {
         const set = (el, l, t, ww, hhh) => { if (el) { el.style.left = l + 'px'; el.style.top = t + 'px'; el.style.width = ww + 'px'; el.style.height = hhh + 'px' } }
@@ -1761,6 +2211,221 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             if (i < n - 1) u = charUndo.pop()
         }
         refreshCharWindow()
+    }
+    // ---- the Accessories window: pick a slot, draw it (front and back, zoomable), then hold the anchor button and drag it over the body ----
+    let accSide = 'front'
+    const ACC_VIEW = 288                         // the drawing area, in pixels (twice what it was)
+    function toggleAccWindow() {
+        if (windows.accessory) { closeWindow('accessory'); return }
+        const W = window.innerWidth, H = window.innerHeight
+        const { win, body } = makeWindow('accessory', 'Accessories', 'accwin', () => ({ x: Math.max(10, W - 460), y: 10, w: 440, h: Math.min(640, H - 20) }),    // (the right side: out of the way of the Character window and of your character in the middle)
+            { resize: [420, 560], onClose: () => closeWindow('accessory') })
+        // tools (same pen, colour and size as the Character window)
+        const tools = h('div', 'tools chartools')
+        const tb = (label, title, fn) => { const b = h('button', 'tool', { type: 'button', title, text: label }); b.addEventListener('click', fn); tools.appendChild(b); return b }
+        const pen = tb('', 'pen', () => { charMode = 'pen'; syncTools() }); pen.appendChild(icon('pen'))
+        const eraser = tb('', 'eraser', () => { charMode = 'eraser'; syncTools() }); eraser.appendChild(icon('eraser'))
+        const fill = tb('', 'fill', () => { charMode = 'fill'; syncTools() }); fill.appendChild(icon('fill'))
+        const size = tb('●', 'pen size', () => accPop('size'))
+        const colour = tb('', 'colour', () => accPop('color')); const sw = h('span', 'sw'); colour.appendChild(sw)
+        const pickBtn = tb('', 'colour picker: take the colour of anything on the screen (the windows or the 3D world)', () => pickColour(syncTools)); pickBtn.appendChild(icon('picker'))
+        const syncTools = () => {
+            pen.classList.toggle('on', charMode === 'pen'); eraser.classList.toggle('on', charMode === 'eraser'); fill.classList.toggle('on', charMode === 'fill')
+            fill.style.setProperty('--fill', tool.color); pickBtn.style.setProperty('--pick', tool.color); sw.style.setProperty('--cur', tool.color)
+            size.style.fontSize = Math.round(7 + charSize * 1.4) + 'px'
+        }
+        let pop = null
+        function accPop(kind) {
+            const same = pop && pop.dataset.kind === kind
+            if (pop) { pop.remove(); pop = null }
+            if (same) return
+            pop = h('div', 'pop'); pop.dataset.kind = kind
+            if (kind === 'color') buildColorPicker(pop, syncTools)
+            else {
+                const range = h('input', '', { type: 'range', min: '1', max: '12', value: String(Math.min(12, charSize)) }), num = h('span', 'sizenum', { text: String(charSize) })
+                range.addEventListener('input', () => { charSize = +range.value; num.textContent = range.value; syncTools(); penBus.dispatchEvent(new Event('char')) })
+                pop.append(h('label', '', {}, [document.createTextNode('Pen size (little pixels)'), num]), range)
+            }
+            win.appendChild(pop); requestAnimationFrame(() => growFor(pop))
+        }
+        win.addEventListener('pointerdown', (e) => { const path = e.composedPath(); if (pop && !path.includes(pop) && !path.includes(colour) && !path.includes(size)) { pop.remove(); pop = null } })
+        penBus.addEventListener('char', () => { if (win.isConnected) syncTools() })
+
+        // slot, front / back, mirror
+        const sel = h('select'); for (let i = 0; i < ACC_N; i++) sel.appendChild(h('option', '', { value: String(i), text: 'Accessory ' + (i + 1) }))
+        sel.value = String(accSel)
+        const info = h('span', 'chartip', { text: '' })
+        const front = h('button', 'tab2', { type: 'button', text: 'Front' }), back = h('button', 'tab2', { type: 'button', text: 'Back' })
+        front.addEventListener('click', () => { accSide = 'front'; paint() }); back.addEventListener('click', () => { accSide = 'back'; paint() })
+        const mir = h('button', 'mirrortog', { type: 'button', title: 'on: whatever you draw on the front is mirrored onto the back as you draw it. off: draw the back yourself' }, [h('i'), document.createTextNode('mirror back')])
+        const copyBack = h('button', 'copyback', { type: 'button', text: 'copy back', title: 'copy the front onto the back, mirrored' })
+        const behind = h('input', '', { type: 'checkbox' })
+        const lab = h('label', 'accrow'); lab.append(behind, document.createTextNode(' also seen from behind'))
+        const overBox = h('input', '', { type: 'checkbox' })
+        const labOver = h('label', 'accrow', { title: 'on: an accessory on the head or body is drawn over the hair. off: the hair covers it' }); labOver.append(overBox, document.createTextNode(' over the hair'))
+        overBox.addEventListener('change', () => { accDef[accSel].over = overBox.checked; refreshCharWindow() })
+        // the drawing area: wheel zooms for precision, right / middle drag moves the picture
+        const view = h('div', 'accview'), draw = h('canvas', 'accdraw', { width: ACC_W, height: ACC_H }), dg = draw.getContext('2d')
+        view.appendChild(draw)
+        const zoom = { k: 1, x: 0, y: 0 }
+        const place = () => {
+            const D = ACC_VIEW * zoom.k
+            zoom.x = Math.min(0, Math.max(zoom.x, ACC_VIEW - D)); zoom.y = Math.min(0, Math.max(zoom.y, ACC_VIEW - D))
+            draw.style.width = draw.style.height = D + 'px'; draw.style.left = zoom.x + 'px'; draw.style.top = zoom.y + 'px'
+            badge.textContent = '×' + (Math.round(zoom.k * 10) / 10); badge.style.display = zoom.k > 1.001 ? '' : 'none'
+        }
+        const badge = h('span', 'zoombadge'); view.appendChild(badge)
+        // the pen ring over the drawing (pen and eraser), as in the other drawing boxes
+        const ringAt = (e) => {
+            if (e.pointerType === 'touch' || charMode === 'fill' || pan) { hideRing(); return }
+            const r = draw.getBoundingClientRect()
+            showRing(e.clientX, e.clientY, charSize * r.width / ACC_W)
+        }
+        view.addEventListener('pointermove', ringAt); view.addEventListener('pointerenter', ringAt); view.addEventListener('pointerleave', hideRing)
+        view.addEventListener('wheel', (e) => {
+            e.preventDefault(); e.stopPropagation()
+            if (e.shiftKey) {                          // Shift + wheel: the pen size (plain wheel zooms)
+                const d = wheelAmount(e)
+                if (d) { charSize = Math.max(1, Math.min(12, charSize + (d < 0 ? 1 : -1))); penBus.dispatchEvent(new Event('char')); ringAt(e) }
+                return
+            }
+            const r = view.getBoundingClientRect(), cx = e.clientX - r.left, cy = e.clientY - r.top
+            const k = Math.min(CHAR_ZOOM_MAX, Math.max(1, zoom.k * (e.deltaY < 0 ? 1.25 : 0.8))), u = (cx - zoom.x) / zoom.k, v = (cy - zoom.y) / zoom.k
+            zoom.k = Math.abs(k - 1) < 0.06 ? 1 : k; zoom.x = cx - u * zoom.k; zoom.y = cy - v * zoom.k
+            if (zoom.k === 1) { zoom.x = 0; zoom.y = 0 }
+            place(); ringAt(e)
+        }, { passive: false })
+        view.addEventListener('contextmenu', (e) => e.preventDefault())
+        const picOf = () => accPicOf(accSel, accSide)
+        const paint = () => {
+            dg.clearRect(0, 0, ACC_W, ACC_H); dg.drawImage(picOf(), 0, 0)
+            const d = accDef[accSel]
+            front.classList.toggle('on', accSide === 'front'); back.classList.toggle('on', accSide === 'back')
+            mir.classList.toggle('on', d.mirror); behind.checked = d.both; overBox.checked = d.over
+            info.textContent = (d.part ? 'on: ' + ({ head: 'head', torso: 'body', armR: 'right arm', armL: 'left arm', legR: 'right leg', legL: 'left leg' }[d.part]) : 'not pinned yet') + (d.scale !== 1 ? '  ·  size ×' + d.scale : '')
+        }
+        accRefresh = () => { if (win.isConnected) paint() }
+        sel.addEventListener('change', () => { accSel = +sel.value; paint() })
+        behind.addEventListener('change', () => { accDef[accSel].both = behind.checked; refreshCharWindow() })
+        mir.addEventListener('click', () => { accDef[accSel].mirror = !accDef[accSel].mirror; if (accDef[accSel].mirror) accMirrorFront(accSel); refreshCharWindow() })
+        copyBack.addEventListener('click', () => { accMirrorFront(accSel); refreshCharWindow() })
+        // drawing
+        let down = false, last = null, pan = null
+        const pt = (e) => { const r = draw.getBoundingClientRect(); return [Math.floor((e.clientX - r.left) * ACC_W / r.width), Math.floor((e.clientY - r.top) * ACC_H / r.height)] }
+        const changed = () => { if (accSide === 'front' && accDef[accSel].mirror) accMirrorFront(accSel); refreshCharWindow() }
+        view.addEventListener('pointerdown', (e) => {
+            if (e.pointerType === 'mouse' && (e.button === 1 || e.button === 2)) { e.preventDefault(); view.setPointerCapture(e.pointerId); pan = { x: e.clientX, y: e.clientY, vx: zoom.x, vy: zoom.y }; return }
+            if (e.button !== 0 && e.pointerType === 'mouse') return
+            e.preventDefault(); view.setPointerCapture(e.pointerId)
+            const c = picOf(), g = c.getContext('2d'), q = pt(e)
+            if (accSide === 'back' && accDef[accSel].mirror) accDef[accSel].mirror = false         // drawing on the back makes it your own
+            if (charMode === 'fill') { floodFillOn(g, ACC_W, ACC_H, q[0], q[1], tool.color); changed(); return }
+            down = true; last = q
+            g.globalCompositeOperation = charMode === 'eraser' ? 'destination-out' : 'source-over'; g.fillStyle = tool.color
+            stamp(g, q[0], q[1], charSize); changed()
+        })
+        view.addEventListener('pointermove', (e) => {
+            if (pan) { zoom.x = pan.vx + e.clientX - pan.x; zoom.y = pan.vy + e.clientY - pan.y; place(); return }
+            if (!down) return
+            const g = picOf().getContext('2d'), q = pt(e); stampLine(g, last[0], last[1], q[0], q[1], charSize); last = q; changed()
+        })
+        const up = () => { pan = null; if (!down) return; down = false; picOf().getContext('2d').globalCompositeOperation = 'source-over' }
+        view.addEventListener('pointerup', up); view.addEventListener('pointercancel', up)
+
+        // anchoring: hold the button, drag a projection over the body, scroll the wheel to make it bigger or smaller, let go over the part it belongs on
+        const anchor = h('button', 'anchorbtn', { type: 'button', text: 'hold + drag onto body', title: 'press and hold, drag the projection over the part it belongs on (mouse wheel: bigger / smaller), let go' })
+        const unpin = h('button', 'btn', { type: 'button', text: 'unpin' }), clear = h('button', 'btn', { type: 'button', text: 'clear' })
+        unpin.addEventListener('click', () => { accDef[accSel].part = null; refreshCharWindow() })
+        clear.addEventListener('click', () => { for (const c of [accCanvas[accSel], accBack[accSel]]) c.getContext('2d').clearRect(0, 0, ACC_W, ACC_H); refreshCharWindow() })
+        anchor.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0 && e.pointerType === 'mouse') return
+            e.preventDefault()
+            if (!windows.character) { info.textContent = 'open the Character window first'; return }
+            if (accEmpty(accSel)) { info.textContent = 'draw something first'; return }
+            anchor.setPointerCapture(e.pointerId)
+            const i = accSel, d0 = accDef[i], side = charSide
+            let scale = d0.scale
+            const ghost = h('canvas', 'accghost', { width: ACC_W, height: ACC_H })
+            ghost.getContext('2d').drawImage(accPicOf(i, side), 0, 0)
+            const sizeGhost = () => { ghost.style.width = ACC_W * scale * charZoom + 'px'; ghost.style.height = ACC_H * scale * charZoom + 'px' }
+            sizeGhost(); shadow.appendChild(ghost)
+            let target = null, mx = e.clientX, my = e.clientY
+            const find = () => {
+                for (const q of ACC_PARTS) {
+                    const en = charBoxes[q]; if (!en) continue
+                    const r = en.box.getBoundingClientRect()
+                    if (mx >= r.left - 14 && mx <= r.right + 14 && my >= r.top - 14 && my <= r.bottom + 14) return q
+                }
+                return null
+            }
+            const upd = () => {
+                ghost.style.left = mx - parseFloat(ghost.style.width) / 2 + 'px'; ghost.style.top = my - parseFloat(ghost.style.height) / 2 + 'px'
+                const t = find()
+                if (t !== target) { if (target && charBoxes[target]) charBoxes[target].box.classList.remove('accdrop'); target = t; if (t) charBoxes[t].box.classList.add('accdrop') }
+            }
+            const mv = (e2) => { mx = e2.clientX; my = e2.clientY; upd() }
+            // the wheel makes it bigger / smaller, and nothing else (no zooming of the boxes under it, no camera) while the button is held
+            const wheel = (e2) => {
+                e2.preventDefault(); e2.stopPropagation(); e2.stopImmediatePropagation()
+                scale = Math.max(ACC_SMIN, Math.min(ACC_SMAX, scale + (e2.deltaY < 0 ? 0.25 : -0.25)))
+                sizeGhost(); upd()
+            }
+            window.addEventListener('wheel', wheel, { capture: true, passive: false })
+            upd()
+            const end = (ok) => {
+                window.removeEventListener('wheel', wheel, true)
+                anchor.removeEventListener('pointermove', mv); anchor.removeEventListener('pointerup', onUp); anchor.removeEventListener('pointercancel', onCancel)
+                ghost.remove()
+                if (target && charBoxes[target]) charBoxes[target].box.classList.remove('accdrop')
+                if (ok && target) {
+                    const en = charBoxes[target], r = en.box.getBoundingClientRect(), v = viewOf(target), K = charZoom * v.k
+                    const u = (mx - r.left - 2 - v.x) / K, w = (my - r.top - 2 - v.y) / K          // where on the part's picture (as shown) the pointer is
+                    const PW = PART_SIZES[target][0], PH = PART_SIZES[target][1], aw = ACC_W * scale, ah = ACC_H * scale
+                    let ax = Math.round(u - aw / 2), ay = Math.round(w - ah / 2)
+                    if (side === 'back') ax = PW - ax - aw                  // (kept as seen from the front)
+                    accDef[i] = { ...accDef[i], scale, part: target, x: Math.round(Math.max(-aw + 4, Math.min(PW - 4, ax))), y: Math.round(Math.max(-ah + 4, Math.min(PH - 4, ay))) }
+                    refreshCharWindow()
+                } else if (ok) { accDef[i].scale = scale; refreshCharWindow() }
+            }
+            const onUp = () => end(true), onCancel = () => end(false)
+            anchor.addEventListener('pointermove', mv); anchor.addEventListener('pointerup', onUp); anchor.addEventListener('pointercancel', onCancel)
+        })
+
+        // save / load this accessory as a file
+        const noteEl = h('span', 'charnote')
+        const note = (t, good) => { noteEl.textContent = t; noteEl.style.color = good ? '#1a8a3a' : '#d01020'; clearTimeout(note.t); note.t = setTimeout(() => { noteEl.textContent = '' }, 3000) }
+        const saveFile = h('button', 'btn', { type: 'button', text: 'Save file', title: 'download this accessory to keep or share' })
+        const loadFile = h('button', 'btn', { type: 'button', text: 'Load file', title: 'open an accessory file into this slot' })
+        saveFile.addEventListener('click', async () => {
+            if (accEmpty(accSel)) return note('Nothing drawn in this slot yet.')
+            const chosen = await askName('Name this accessory file', 'accessory')
+            if (chosen === null) return
+            const blob = new Blob([JSON.stringify({ kind: 'glasshead-accessory', version: 1, ...packAcc(accSel) })], { type: 'application/json' })
+            const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fileSafe(chosen, 'accessory') + '.accessory.json'
+            document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000)
+        })
+        loadFile.addEventListener('click', () => {
+            const input = document.createElement('input'); input.type = 'file'; input.accept = '.json,application/json'
+            input.addEventListener('change', async () => {
+                const f = input.files && input.files[0]
+                if (!f || f.size > 60000) return note('That file is too big to be an accessory.')
+                try {
+                    const data = JSON.parse(await f.text())
+                    if (!data || data.kind !== 'glasshead-accessory') throw new Error('not an accessory')
+                    for (const u of [data.img, data.imgBack]) if (u && !SAFE_DRAWING.test(u)) throw new Error('bad picture')
+                    await loadAcc(accSel, data)
+                    refreshCharWindow(); note('Loaded into accessory ' + (accSel + 1) + '. Save the character to keep it.', true)
+                } catch (e) { note('That is not an accessory file.') }
+            })
+            input.click()
+        })
+        const row1 = h('div', 'charhead', {}, [sel, info])
+        const row2 = h('div', 'charhead', {}, [front, back, h('span', 'mirrorgroup', {}, [copyBack, mir])])
+        const row3 = h('div', 'charhead', {}, [lab, labOver])
+        const row4 = h('div', 'accrow', {}, [anchor, unpin, clear])
+        const foot = h('div', 'charfoot', {}, [noteEl, loadFile, saveFile])
+        body.append(tools, h('div', 'charmain', {}, [row1, row2, view, row3, row4, foot]))
+        syncTools(); place(); paint()
     }
     function wireCharBox(p, box) {
         let down = false, last = null
@@ -1808,10 +2473,8 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             e.preventDefault()
             box.setPointerCapture(e.pointerId)
             const c = charCanvas[charSide][p], g = c.getContext('2d'), q = point(e)
-            if (charSide === 'front' && mirrorBack) {
-                // the first touch on the front makes the whole back a mirror of it (so no old back is left over)
-                pushCharUndoAll(); mirrorAll()
-            } else pushCharUndo(charSide, p)
+            if (charSide === 'front' && mirrorBack) pushCharUndoAll()          // (the back part is mirrored from the front as you draw, so undo restores both)
+            else pushCharUndo(charSide, p)
             if (charSide === 'back' && mirrorBack) setMirror(false, 'Mirror is off: the back is your own now.')
             if (charMode === 'fill') { floodFillOn(g, c.width, c.height, q[0], q[1], tool.color); changed(); return }
             down = true; last = q
@@ -1827,9 +2490,9 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         const up = () => { if (!down) return; down = false; charCanvas[charSide][p].getContext('2d').globalCompositeOperation = 'source-over' }
         box.addEventListener('pointerup', up); box.addEventListener('pointercancel', up)
     }
-    window.addEventListener('pointerdown', (e) => { charFocused = !!(windows.character && e.composedPath().includes(windows.character)) }, true)
+    window.addEventListener('pointerdown', (e) => { charFocused = !!((windows.character && e.composedPath().includes(windows.character)) || (windows.hair && e.composedPath().includes(windows.hair))) }, true)
     window.addEventListener('keydown', (e) => {
-        if (!charFocused || !windows.character || document.pointerLockElement) return
+        if (!charFocused || !(windows.character || windows.hair) || document.pointerLockElement) return
         if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); e.stopPropagation(); doCharUndo() }
     }, true)
 

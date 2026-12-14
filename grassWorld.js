@@ -26,6 +26,8 @@ import { ShaderPass } from 'https://unpkg.com/three@0.127.0/examples/jsm/postpro
 import { UnrealBloomPass } from 'https://unpkg.com/three@0.127.0/examples/jsm/postprocessing/UnrealBloomPass.js'
 import { buildCharacter, WATER, DANCES, danceEmote, isDanceEmote } from './character3d.js'
 import { addDoorSign } from './doorSign.js'
+import { createAmbience } from './ambience.js'
+import { createWaterSounds } from './waterSounds.js'
 
 export const DREAM = {
     skySpin: 0.006,          // radians per second the sky turns (0.006 = one turn in about 17 minutes)
@@ -74,13 +76,13 @@ export const WALK = {
     run: 5,
     jump: 3.2,
     gravity: 9.8,
-    radius: 0.25,
+    radius: 0.4,
     look: 0.0022,            // mouse sensitivity
     cell: 0.05,              // walk map resolution
     maxSlope: 0.55,          // steeper than this is a hill at the back: not walkable
     maxHeight: 0.45,         // ... and so is anything raised this much above the field
     // the three little steps up to the door: you walk up an invisible ramp instead (world units: it rises from y0 at x0 to y1 at xTop, then is flat to x1)
-    stairs: { x0: 44.97, xTop: 45.55, x1: 45.7, z0: 34.5, z1: 35.33, y0: -0.25, y1: 0.17 },
+    stairs: { x0: 44.97, xTop: 45.55, x1: 45.7, z0: 34.42, z1: 35.41, y0: -0.25, y1: 0.17 },
 }
 
 // ---------- shader pieces ----------
@@ -505,7 +507,9 @@ function buildWalkMap(ground, solids, waterBox) {
     }
     // how many blocked squares the body (a circle) overlaps at x, z. 0 = free
     const overlap = (x, z) => {
-        const r = WALK.radius / cell
+        // on the stairs the body is slimmer (the steps are only 0.8 wide), so you climb them in the middle instead of floating beside them
+        const onSteps = st && x > st.x0 - 0.45 && x < st.x1 + 0.1 && z >= st.z0 && z <= st.z1
+        const r = (onSteps ? Math.min(WALK.radius, 0.22) : WALK.radius) / cell
         const cx = (x - box.min.x) / cell, cz = (z - box.min.z) / cell
         let n = 0
         for (let iz = Math.floor(cz - r); iz <= Math.ceil(cz + r); iz++) for (let ix = Math.floor(cx - r); ix <= Math.ceil(cx + r); ix++) {
@@ -581,7 +585,8 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
             o.frustumCulled = false
         }
         else if (isPlant(o)) { plants.push(o); for (const m of [].concat(o.material)) flatPlant(m) }
-        else if (/^(wall|buildings|Door|fen[cs]e)/i.test(o.name)) { solids.push(o); for (const m of [].concat(o.material)) if (m.color) { if (m.name === 'wall') m.color.multiplyScalar(WALL_DIM) }      // (only the wall's own picture is dimmed, not the door)
+        else if (/^(wall|buildings|Door|fen[cs]e)/i.test(o.name) || (o.parent && /^(wall|buildings|Door)/i.test(o.parent.name))) { solids.push(o);      // (a model with several pictures comes in as a group: its parts are called Cube003..., the group is called wall)
+            if (/^(wall|buildings|Door|fen[cs]e)/i.test(o.name)) for (const m of [].concat(o.material)) if (m.color) { if (m.name === 'wall') m.color.multiplyScalar(WALL_DIM) }   // (looks stay as they are: only collision is new)      // (only the wall's own picture is dimmed, not the door)
             if (/^buildings/i.test(o.name)) swayGrass(o.material, uniforms, SWAY.far, 0.25, 0.2)
             if (/^fen[cs]e/i.test(o.name)) fence = o }   // (the fence is spelled "fense" in the model)
     })
@@ -668,16 +673,20 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
     // put a (new) drawn character on somebody
     let dressCount = 0
     function dressPeer(peer, skin) {
+        const key = skin ? JSON.stringify(skin) : ''
+        if (peer.skinKey === key && (peer.model || peer.dressing)) return          // (the same drawing again: nothing to build)
+        peer.skinKey = key; peer.dressing = true
         const ticket = ++dressCount
         peer.ticket = ticket
         buildCharacter(skin).then((model) => {
-            if (peer.ticket !== ticket || !peer.group.parent) return
-            if (peer.model) peer.group.remove(peer.model.group)
+            if (peer.ticket !== ticket || !peer.group.parent) { if (model.dispose) model.dispose(); return }
+            peer.dressing = false
+            if (peer.model) { peer.group.remove(peer.model.group); if (peer.model.dispose) peer.model.dispose() }
             sizePlayer(model)
             peer.model = model; peer.height = model.height
             peer.group.add(model.group)
             peer.label.position.y = model.height + 0.22
-        }).catch((e) => console.warn('[grass] character', e))
+        }).catch((e) => { peer.dressing = false; peer.skinKey = null; console.warn('[grass] character', e) })
     }
     const peerSkins = new Map()
     function setPeerSkin(name, skin) {
@@ -687,7 +696,7 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
     }
     function setPeer(name, colour, p) {
         let peer = peers.get(name)
-        if (!p) { if (peer) { dropBubble(peer); scene.remove(peer.group); peers.delete(name) } return }
+        if (!p) { if (peer) { dropBubble(peer); scene.remove(peer.group); if (peer.model && peer.model.dispose) peer.model.dispose(); if (peer.label) { peer.label.material.map.dispose(); peer.label.material.dispose() }; peers.delete(name); lastPeerPos.delete(name) } return }
         if (!peer) { peer = makePeer(name, colour || '#f08a00'); peers.set(name, peer); if (peerSkins.has(name)) dressPeer(peer, peerSkins.get(name)) }
         peer.target.set(p[0], p[1], p[2]); peer.targetYaw = p[3]; peer.emote = p[4] | 0
         if (peer.fresh) { peer.group.position.copy(peer.target); peer.yaw = p[3]; peer.fresh = false }
@@ -709,23 +718,33 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
         const peer = peers.get(name)
         if (!peer || (!!before.admin === now.admin && !!before.mute === !!now.mute)) return
         const y = peer.label.position.y
-        peer.group.remove(peer.label); peer.label = nameLabel(name, peer.colour); peer.label.position.y = y; peer.group.add(peer.label)
+        peer.group.remove(peer.label); peer.label.material.map.dispose(); peer.label.material.dispose(); peer.label = nameLabel(name, peer.colour); peer.label.position.y = y; peer.group.add(peer.label)
     }
     function clearPeers() { for (const name of [...peers.keys()]) setPeer(name, null, null) }
+    const peerFrustum = new THREE.Frustum(), peerProj = new THREE.Matrix4(), peerSphere = new THREE.Sphere()
     function movePeers(dt) {
         const f = 1 - Math.exp(-10 * dt)
+        peerProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); peerFrustum.setFromProjectionMatrix(peerProj)
         for (const peer of peers.values()) {
-            const before = peer.group.position.clone()
-            peer.group.position.lerp(peer.target, f)
+            const pos = peer.group.position, bx = pos.x, by = pos.y, bz = pos.z
+            pos.lerp(peer.target, f)
             let d = peer.targetYaw - peer.yaw
             d = Math.atan2(Math.sin(d), Math.cos(d))
             peer.yaw += d * f
             peer.group.rotation.y = peer.yaw
-            const dtp = Math.max(dt, 1e-3), pvx = (peer.group.position.x - before.x) / dtp, pvz = (peer.group.position.z - before.z) / dtp
-            const speed = before.distanceTo(peer.group.position) / dtp
+            if (!peer.model) continue
+            // far away or off screen: the figure's walking and hair are worked out less often (nobody can see the difference), with the time that went by added up
+            peerSphere.center.set(pos.x, pos.y + 1, pos.z); peerSphere.radius = 2.2
+            const dist = camera.position.distanceTo(pos), onScreen = peerFrustum.intersectsSphere(peerSphere)
+            const every = !onScreen ? 1 / 8 : dist > 45 ? 1 / 30 : dist > 22 ? 1 / 45 : 0
+            peer.accDt = (peer.accDt || 0) + dt
+            if (peer.accDt < every) continue
+            const udt = peer.accDt; peer.accDt = 0
+            const dtp = Math.max(dt, 1e-3), pvx = (pos.x - bx) / dtp, pvz = (pos.z - bz) / dtp
+            const speed = Math.hypot(pos.x - bx, pos.y - by, pos.z - bz) / dtp
             const psy = Math.sin(peer.yaw), pcy = Math.cos(peer.yaw)
-            const floor = walkMap ? walkMap.heightAt(peer.group.position.x, peer.group.position.z) : peer.group.position.y
-            if (peer.model) peer.model.update(dt, { speed, fwd: -(pvx * psy + pvz * pcy), side: pvx * pcy - pvz * psy, airborne: peer.group.position.y > floor + 0.08, emote: peer.emote === 4 ? 0 : peer.emote || 0, crouch: peer.emote === 4 })
+            const floor = walkMap ? walkMap.heightAt(pos.x, pos.z) : pos.y
+            if (peer.model) peer.model.update(udt, { speed, fwd: -(pvx * psy + pvz * pcy), side: pvx * pcy - pvz * psy, airborne: peer.group.position.y > floor + 0.08, emote: peer.emote === 4 ? 0 : peer.emote || 0, crouch: peer.emote === 4 })
         }
     }
     // ---------- speech bubbles over people (their drawing, in a bubble that takes the place of their name for a few seconds) ----------
@@ -859,26 +878,50 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
     }
     // somebody (you or another walker) at feet position p, moving at `speed`: ripples and drops while they are in the water
     const wading = new Map()
-    function wade(id, p, speed, dt) {
+    const waterSfx = createWaterSounds()
+    function wade(id, p, speed, dt, vy = 0) {
         const inWater = waterBox && p.y < waterTop - 0.02 && p.x > waterBox.min.x && p.x < waterBox.max.x && p.z > waterBox.min.z && p.z < waterBox.max.z
         const w = wading.get(id) || { inside: false, next: 0 }
-        if (inWater && !w.inside) { ripple(p.x, p.z, 1.6); splash(p.x, p.z, 26, 1.2) }       // stepping in: a big splash
+        const at = { x: p.x, y: p.y + 0.1, z: p.z }       // every water sound is 3D: it comes from the feet that made it (yours too)
+        const power = Math.min(1.5, speed / 3 + Math.max(0, -vy) / 4)                 // how hard they hit the water: running / jumping in = big
+        if (inWater && !w.inside) {                                                      // stepping in: a splash that grows with speed and fall
+            ripple(p.x, p.z, 1.4 + power * 0.9); splash(p.x, p.z, Math.round(22 + power * 26), 1.0 + power * 0.7)
+            waterSfx.play('splash', { at, volume: Math.min(1, 0.45 + power * 0.4) })
+        }
+        if (!inWater && w.inside) {                                                      // stepping out: water runs off, a few drops
+            ripple(p.x, p.z, 0.9); waterSfx.play('exit', { at, volume: 0.6 }); setTimeout(() => waterSfx.play('drip', { at, volume: 0.35 }), 450 + Math.random() * 300)
+        }
         if (inWater && speed > 0.25) {
             w.next -= dt
-            if (w.next <= 0) { w.next = speed > 3.5 ? 0.18 : 0.3; ripple(p.x, p.z, 0.8 + Math.min(speed, 5) * 0.12); splash(p.x, p.z, Math.round(4 + speed * 2), 0.5 + speed * 0.15) }
+            if (w.next <= 0) {
+                w.next = speed > 3.5 ? 0.2 : 0.32
+                ripple(p.x, p.z, 0.8 + Math.min(speed, 5) * 0.12); splash(p.x, p.z, Math.round(4 + speed * 2), 0.5 + speed * 0.15)
+                waterSfx.play('step', { at, volume: Math.min(0.9, 0.25 + speed * 0.12) })        // wading: a step in the water each time
+            }
         }
         w.inside = inWater
         wading.set(id, w)
     }
     const lastPeerPos = new Map()
+    let ambientDrop = 3
     function splashPeople(dt) {
         if (!waterBox) return
-        if (walk.on) wade('me', walk.pos, Math.hypot(walk.vx, walk.vz), dt)
+        if (walk.on) wade('me', walk.pos, Math.hypot(walk.vx, walk.vz), dt, walk.vy)
+        if (api.active) {                                                       // the pond is alive: now and then a drop falls in somewhere (a ring and a quiet plop)
+            ambientDrop -= dt
+            if (ambientDrop <= 0) {
+                ambientDrop = 2.5 + Math.random() * 5.5
+                const x = waterBox.min.x + 0.3 + Math.random() * (waterBox.max.x - waterBox.min.x - 0.6), z = waterBox.min.z + 0.3 + Math.random() * (waterBox.max.z - waterBox.min.z - 0.6)
+                ripple(x, z, 0.45 + Math.random() * 0.3); splash(x, z, 3, 0.4)
+                waterSfx.play('drip', { at: { x, y: waterTop, z }, volume: 0.3 })
+            }
+            waterSfx.warm(); waterSfx.listen(camera)
+        }
         for (const [name, peer] of peers) {
             const p = peer.group.position, before = lastPeerPos.get(name)
             const speed = before ? before.distanceTo(p) / Math.max(dt, 1e-3) : 0
             wade(name, p, speed, dt)
-            lastPeerPos.set(name, p.clone())
+            if (before) before.copy(p); else lastPeerPos.set(name, p.clone())
         }
         moveDrops(dt)
     }
@@ -901,8 +944,8 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
     function setMySkin(skin) {
         const ticket = ++mySkinTicket
         buildCharacter(skin).then((model) => {
-            if (ticket !== mySkinTicket) return
-            if (myModel) scene.remove(myModel.group)
+            if (ticket !== mySkinTicket) { if (model.dispose) model.dispose(); return }
+            if (myModel) { scene.remove(myModel.group); if (myModel.dispose) myModel.dispose() }
             myModel = sizePlayer(model)
             myModel.group.visible = false
             scene.add(myModel.group)
@@ -1150,10 +1193,40 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
         // and the ground there is not a cliff (small steps up are fine)
         const here = walkMap.overlap(p.x, p.z)
         const ok = (x, z) => { const n = walkMap.overlap(x, z), h = walkMap.heightAt(x, z); return (n === 0 || n < here) && !Number.isNaN(h) && h <= p.y + 0.45 }
-        const nx = p.x + walk.vx * dt
-        if (ok(nx, p.z)) p.x = nx; else walk.vx = 0
-        const nz = p.z + walk.vz * dt
-        if (ok(p.x, nz)) p.z = nz; else walk.vz = 0
+        // move in small steps; when something is in the way, slide along it instead of stopping (walls at an angle, corners, doorposts)
+        const dist = Math.hypot(walk.vx, walk.vz) * dt
+        const steps = Math.max(1, Math.ceil(dist / 0.05))
+        let mx = (walk.vx * dt) / steps, mz = (walk.vz * dt) / steps
+        let hitWall = false
+        for (let i = 0; i < steps; i++) {
+            if (ok(p.x + mx, p.z + mz)) { p.x += mx; p.z += mz; continue }
+            hitWall = true
+            // which way is "out of the wall": the direction the blocked squares thin out
+            const cur = walkMap.overlap(p.x, p.z)
+            let gx = 0, gz = 0
+            for (let k = 0; k < 16; k++) {
+                const a = (k / 16) * Math.PI * 2, dx = Math.cos(a), dz = Math.sin(a)
+                const o = walkMap.overlap(p.x + dx * 0.06, p.z + dz * 0.06) - cur
+                gx += dx * o; gz += dz * o
+            }
+            const gl = Math.hypot(gx, gz)
+            let moved = false
+            if (gl > 1e-6) {
+                const ox = -gx / gl, oz = -gz / gl                    // (unit vector pointing away from the wall)
+                const into = mx * ox + mz * oz                         // (negative = heading into it)
+                const tx = mx - Math.min(0, into) * ox, tz = mz - Math.min(0, into) * oz       // (what is left of the move once the part into the wall is removed)
+                if (ok(p.x + tx, p.z + tz)) { p.x += tx; p.z += tz; moved = true }
+            }
+            if (!moved) {                                              // (fall back to one axis at a time)
+                if (ok(p.x + mx, p.z)) { p.x += mx; moved = true }
+                else if (ok(p.x, p.z + mz)) { p.z += mz; moved = true }
+            }
+            if (!moved) break
+        }
+        if (hitWall) {      // your speed follows the sliding (so you do not build up speed into the wall)
+            const sp = Math.hypot(walk.vx, walk.vz)
+            if (sp > 0 && dt > 0) { walk.vx *= 0.9; walk.vz *= 0.9 }
+        }
         p.y += walk.vy * dt
         const floor = walkMap.heightAt(p.x, p.z)
         if (!Number.isNaN(floor) && p.y <= floor) { p.y = floor; walk.vy = 0; walk.onGround = true } else walk.onGround = false
@@ -1176,6 +1249,35 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
         for (const [mat, side] of sides) mat.side = side
         return hit ? hit.distance : max
     }
+    // the camera never ends up inside a wall, the fence, the stairs or the hills: it is pushed out of anything closer than CAM_CLEAR,
+    // and never below the grass (a rising hill ahead would otherwise cut into the picture)
+    const CAM_CLEAR = 0.4
+    const solidBoxes = solids.map((o) => new THREE.Box3().setFromObject(o).expandByScalar(CAM_CLEAR + 0.3))
+    const ringDirs = []
+    for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2; ringDirs.push(new THREE.Vector3(Math.sin(a), 0, Math.cos(a))) }
+    ringDirs.push(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, -1, 0))
+    const pushTmp = new THREE.Vector3()
+    function keepCameraOut() {
+        const c = camera.position
+        if (walkMap) {                                                // not below the grass (the highest ground within a step of the camera)
+            let top = -Infinity
+            for (const [dx, dz] of [[0, 0], [0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3]]) { const g = walkMap.heightAt(c.x + dx, c.z + dz); if (!Number.isNaN(g)) top = Math.max(top, g) }
+            if (top > -Infinity && c.y < top + 0.2) c.y = top + 0.2
+        }
+        let near = false
+        for (let i = 0; i < solidBoxes.length; i++) if (solidBoxes[i].containsPoint(c)) { near = true; break }
+        if (!near) return
+        const sides = []
+        for (const sld of solids) sld.traverse((m) => { if (m.isMesh) for (const mat of [].concat(m.material)) { sides.push([mat, mat.side]); mat.side = DOUBLE } })
+        for (let pass = 0; pass < 2; pass++) for (const d of ringDirs) {
+            camRay.set(c, d); camRay.near = 0; camRay.far = CAM_CLEAR
+            const hit = camRay.intersectObjects(solids, true)[0]
+            if (hit && hit.distance < CAM_CLEAR) c.addScaledVector(pushTmp.copy(d), -(CAM_CLEAR - hit.distance))      // (too close: step back from it)
+        }
+        for (const [mat, side] of sides) mat.side = side
+    }
+    const camSide = new THREE.Vector3(), camFrom = new THREE.Vector3(), CAM_SIDES = [-0.4, -0.3, -0.2, -0.1, 0.1, 0.2, 0.3, 0.4], CAM_ROWS = [-0.55, -0.25, 0, 0.3, 0.5]
+    const camBoxes = solids.map((o) => new THREE.Box3().setFromObject(o).expandByScalar(3.8))
     function placeWalkCamera(dt) {
         const p = walk.pos
         const third = walk.third || walk.orbiting || walk.front     // (front = the Character window is open: show the front of your character)
@@ -1194,8 +1296,31 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
             // the camera comes in closer when a wall / building / door is between you and it (so it never ends up inside one)
             const want = 1.4 + height * 0.9
             tpDir.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch))
-            const free = Math.max(0.08, wallDistance(aimAt, tpDir, want + 0.45) - 0.4)      // (can come right in against a wall, never through it)
-            walk.camDist = Math.min(free, walk.camDist == null ? want : walk.camDist + (want - walk.camDist) * Math.min(1, dt * 4))   // in at once, back out gently
+            // (a fan of rays from across your whole body, not just one from the middle: a thin post or wall edge beside the line
+            //  no longer hides half of you; only checked near walls)
+            const centre = wallDistance(aimAt, tpDir, want + 0.45)
+            let fan = want + 0.45
+            let nearSolid = false
+            if (centre < want + 0.45) nearSolid = true                       // (the fan of rays is only worth its cost when a wall is within reach of the camera)
+            else for (let i = 0; i < camBoxes.length; i++) if (camBoxes[i].containsPoint(aimAt)) { nearSolid = true; break }
+            if (nearSolid) {
+                camSide.set(tpDir.z, 0, -tpDir.x).normalize()
+                const sides = []
+                for (const sld of solids) sld.traverse((m) => { if (m.isMesh) for (const mat of [].concat(m.material)) { sides.push([mat, mat.side]); mat.side = DOUBLE } })
+                for (const sx of CAM_SIDES) for (const sy of CAM_ROWS) {
+                    camFrom.copy(aimAt).addScaledVector(camSide, sx).y += sy
+                    camRay.set(camFrom, tpDir); camRay.near = 0.12; camRay.far = want + 0.45      // (near 0.12: a shoulder touching the wall does not count)
+                    const hit = camRay.intersectObjects(solids, true)[0]
+                    if (hit && hit.distance < fan) fan = hit.distance
+                }
+                for (const [mat, side] of sides) mat.side = side
+            }
+            const freeC = Math.max(0.08, centre - 0.4)              // (can come right in against a wall, never through it)
+            const freeF = Math.max(1.1, fan - 0.4)                  // (the body-wide rays only pull the camera in as far as 1.1: it never ends up inside your head)
+            const goal = Math.min(want, freeC, freeF)
+            let cd = walk.camDist == null ? goal : walk.camDist
+            cd += (goal - cd) * Math.min(1, dt * (goal < cd ? 10 : 3))     // glides in and out (no jumps when a wall edge slides past)
+            walk.camDist = Math.min(cd, freeC)                          // (but never through the wall itself)
             tpPos.copy(tpDir).multiplyScalar(walk.camDist).add(aimAt)
             const ground = walkMap.heightAt(tpPos.x, tpPos.z)
             if (!Number.isNaN(ground) && tpPos.y < ground + 0.25) tpPos.y = ground + 0.25      // never under the grass
@@ -1203,6 +1328,7 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
             camera.position.lerp(tpPos, walk.view)
             camera.quaternion.copy(fpQuat).slerp(tpQuat, walk.view)
         }
+        keepCameraOut()
         if (myModel) {
             myModel.group.visible = walk.view > 0.35
             myModel.group.position.copy(p)
@@ -1315,7 +1441,10 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
     })
 
     // ---------- every frame ----------
+    const sizeTmp = new THREE.Vector2()
     const lookTmp = new THREE.Vector3(), quatTmp = new THREE.Quaternion(), objTmp = new THREE.PerspectiveCamera()   // (a camera, so lookAt points it the camera way)
+    const fieldC = uniforms.uFieldC.value
+    const ambience = createAmbience({ centre: { x: fieldC.x, z: fieldC.y }, y: 1.5 })
     function update(dt) {
         time += dt
         uniforms.uTime.value = time
@@ -1325,11 +1454,12 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
 
         const aspect = window.innerWidth / window.innerHeight
         if (Math.abs(camera.aspect - aspect) > 1e-4) { camera.aspect = aspect; camera.updateProjectionMatrix() }
-        const s = renderer.getSize(new THREE.Vector2())
+        const s = renderer.getSize(sizeTmp)
         if (s.x !== composer._w || s.y !== composer._h) { composer.setSize(s.x, s.y); composer._w = s.x; composer._h = s.y }
 
         movePeers(dt)
         splashPeople(dt)
+        if (api.active) ambience.tick(camera); else ambience.pause()      // the quiet 3D background sound, only while you are in the chat room
         shareMyPosition(false)
         if (leaving) stepLeaving(Math.min(dt, 0.05))
         else if (walk.on) stepWalk(Math.min(dt, 0.05))
