@@ -3007,7 +3007,7 @@ function startChat() {
             onCharacter: (skin) => grassWorld && grassWorld.setMySkin(skin),                          // what you drew yourself as
             onPeerFlags: (name, flags) => grassWorld && grassWorld.setPeerFlags && grassWorld.setPeerFlags(name, flags),   // admin colours / muted sign over them
             onPickWorld: pickWorldPixels,                                                  // the colour picker reading the 3D picture
-            onWalk: () => { if (!grassWorld) return; if (grassWorld.walking && grassWorld.walking()) { grassWorld.resumeWalk && grassWorld.resumeWalk() } else grassWorld.startWalk(); walkPref.set(true) },   // the little walker button: straight into first person
+            onWalk: () => { if (!grassWorld) return; if (grassWorld.walking && grassWorld.walking()) { const w = grassWorld._walk; if (w && !w.paused) grassWorld.pauseWalk && grassWorld.pauseWalk(); else grassWorld.resumeWalk && grassWorld.resumeWalk() } else grassWorld.startWalk(); walkPref.set(true) },   // the little walker button: straight into first person
             onCharacterView: (open) => grassWorld && grassWorld.showFront && grassWorld.showFront(open),   // Character window open: the camera shows the front of your character
             onBackToWalk: () => grassWorld && grassWorld.resumeWalk && grassWorld.resumeWalk(),      // sent with Enter / SEND after Enter: walk on
         })

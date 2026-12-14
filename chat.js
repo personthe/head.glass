@@ -140,7 +140,7 @@ button{font:inherit;color:#222}
 .big.home{flex:0 1 34px;min-height:22px;background:linear-gradient(#ffd9d9,#f2b0b0);border-color:#a05050}
 .err{display:block;color:#d01020;font-size:12px;height:16px;padding:0 8px 4px}
 /* pop-ups (colour, size) */
-.pop{position:absolute;left:76px;top:6px;z-index:5;background:#fffdf6;border:2px solid #f2a623;border-radius:7px;padding:8px;box-shadow:0 6px 18px rgba(0,0,0,.3);display:block}
+.pop{position:absolute;left:76px;top:6px;z-index:30;background:#fffdf6;border:2px solid #f2a623;border-radius:7px;padding:8px;box-shadow:0 6px 18px rgba(0,0,0,.3);display:block}
 .pop .swatches{display:grid;grid-template-columns:repeat(10,20px);gap:4px;margin-top:8px}
 .pop .swatches span{display:block;width:20px;height:20px;border:1px solid #444}
 .pop .swatches span.on{outline:2px solid #e0182d;outline-offset:1px}
@@ -637,6 +637,18 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
 
     // =================== 3. THE MESSAGE WINDOW ===================
     const tool = { mode: 'pen', color: '#000000', size: 2 }
+    // the pen size ring: wherever you can draw, a circle at the pointer shows how big the pen is before you draw (Shift + mouse wheel changes the size)
+    const penBus = new EventTarget()
+    const penRing = document.createElement('div')
+    penRing.style.cssText = 'position:fixed;left:0;top:0;pointer-events:none;z-index:2147483000;display:none;border-radius:50%;border:1px solid #000;box-shadow:0 0 0 1px #fff,inset 0 0 0 1px #fff;box-sizing:border-box;transform:translate(-50%,-50%)'
+    shadow.appendChild(penRing)
+    function showRing(x, y, diameter) { const d = Math.max(5, Math.round(diameter) + 2); penRing.style.width = penRing.style.height = d + 'px'; penRing.style.left = x + 'px'; penRing.style.top = y + 'px'; penRing.style.display = 'block' }
+    function hideRing() { penRing.style.display = 'none' }
+    window.addEventListener('pointermove', (e) => {         // safety: the ring never stays behind when the pointer is somewhere else (or a window closed under it)
+        if (penRing.style.display === 'none') return
+        if (!e.composedPath().some((n) => n.tagName === 'CANVAS' || (n.classList && n.classList.contains('charbox')))) hideRing()
+    }, true)
+    const wheelAmount = (e) => e.deltaY || e.deltaX       // (browsers turn Shift + wheel sideways)
     // the colour picker (eyedropper): Chrome / Edge let you take the colour of any pixel on the screen, the 3D grass
     // and the windows included. Other browsers: the next click on a drawing in a window takes its colour.
     const toHex = (r, g, b) => '#' + [r, g, b].map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('')
@@ -771,7 +783,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     let pw = DRAW_W, ph = DRAW_H      // size of the drawing (little pixels); follows the size of the Message window
     let myTab = null, nameBtn = null, renamingFrom = null, toolsEl = null
 
-    let composerSetMode = null, muteBar = null
+    let composerSetMode = null, composerSync = null, muteBar = null
     // while you are muted, the Message window says so (and until when)
     function updateMuteBar() {
         if (!muteBar || !me) return
@@ -817,6 +829,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         tb('', 'open your saved drawings', toggleSavedWindow).appendChild(icon('load'))
         function setMode(m) { tool.mode = m; if (m !== 'text') current = null; sync(); render() }
         composerSetMode = setMode
+        composerSync = () => sync()
         function sync() {
             pen.classList.toggle('on', tool.mode === 'pen'); txt.classList.toggle('on', tool.mode === 'text'); eraser.classList.toggle('on', tool.mode === 'eraser'); fillBtn.classList.toggle('on', tool.mode === 'fill')
             fillBtn.style.setProperty('--fill', tool.color); pickBtn.style.setProperty('--pick', tool.color)
@@ -868,6 +881,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
                     num.textContent = String(tool.size)
                 }
                 range.addEventListener('input', () => { tool.size = +range.value; sync(); paint(); if (current) { current.size = tool.size; render() } })
+                penBus.addEventListener('compose', () => { if (range.isConnected) { range.value = String(tool.size); paint() } })
                 const num = h('span', 'sizenum')
                 pop.append(h('label', '', {}, [document.createTextNode('Pen and text size'), num]), range, demo)
                 paint()
@@ -1123,6 +1137,23 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         }
         ink.addEventListener('pointerup', up)
         ink.addEventListener('pointercancel', up)
+        // the pen ring (pen and eraser) and Shift + wheel = pen size
+        const ringAt = (e) => {
+            if (e.pointerType === 'touch' || (tool.mode !== 'pen' && tool.mode !== 'eraser')) { hideRing(); return }
+            showRing(e.clientX, e.clientY, size() * ink.getBoundingClientRect().width / pw)
+        }
+        ink.addEventListener('pointermove', ringAt); ink.addEventListener('pointerenter', ringAt); ink.addEventListener('pointerleave', hideRing)
+        ink.addEventListener('wheel', (e) => {
+            if (!e.shiftKey) return
+            e.preventDefault()
+            const d = wheelAmount(e); if (!d) return
+            const step = Math.max(1, Math.round(tool.size * 0.15))                      // bigger pens change faster
+            tool.size = Math.max(1, Math.min(56, tool.size + (d < 0 ? step : -step)))
+            if (composerSync) composerSync()
+            if (current) { current.size = tool.size; render() }
+            penBus.dispatchEvent(new Event('compose'))
+            ringAt(e)
+        }, { passive: false })
     }
     // the eraser rubs out typed letters it touches too
     function eraseText(p) {
@@ -1470,6 +1501,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             size.style.fontSize = Math.round(7 + charSize * 1.4) + 'px'   // the dot grows with the pen size
         }
         function setCharMode(m) { charMode = m; syncTools() }
+        penBus.addEventListener('char', () => { if (win.isConnected) syncTools() })
         let pop = null
         function charPop(kind) {
             const same = pop && pop.dataset.kind === kind
@@ -1481,6 +1513,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
                 const range = h('input', '', { type: 'range', min: '1', max: '12', value: String(Math.min(12, charSize)) })
                 const num = h('span', 'sizenum', { text: String(charSize) })
                 range.addEventListener('input', () => { charSize = +range.value; num.textContent = range.value; syncTools() })
+                penBus.addEventListener('char', () => { if (range.isConnected) { range.value = String(Math.min(12, charSize)); num.textContent = String(charSize) } })
                 pop.append(h('label', '', {}, [document.createTextNode('Pen size (little pixels)'), num]), range)
             }
             win.appendChild(pop); requestAnimationFrame(() => growFor(pop))
@@ -1687,9 +1720,21 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             if (charSide === 'front' && mirrorBack) mirrorPart(p)          // the back follows the front (mirror on)
             refreshCharWindow()
         }
+        // the pen ring over the drawing (pen and eraser)
+        const ringAtChar = (e) => {
+            if (e.pointerType === 'touch' || charMode === 'fill') { hideRing(); return }
+            const c = charCanvas[charSide][p], r = c.getBoundingClientRect()
+            showRing(e.clientX, e.clientY, charSize * r.width / c.width)
+        }
+        box.addEventListener('pointermove', ringAtChar); box.addEventListener('pointerenter', ringAtChar); box.addEventListener('pointerleave', hideRing)
         // mouse wheel: zoom in / out around the pointer; right or middle button drag: move the picture about
         box.addEventListener('wheel', (e) => {
             e.preventDefault()
+            if (e.shiftKey) {                          // Shift + wheel: the pen size (plain wheel zooms)
+                const d = wheelAmount(e)
+                if (d) { charSize = Math.max(1, Math.min(12, charSize + (d < 0 ? 1 : -1))); penBus.dispatchEvent(new Event('char')); ringAtChar(e) }
+                return
+            }
             const view = viewOf(p), r = box.getBoundingClientRect(), z = charZoom
             const cx = e.clientX - r.left - 2, cy = e.clientY - r.top - 2                  // (2 = the border)
             const k = Math.min(CHAR_ZOOM_MAX, Math.max(CHAR_ZOOM_MIN, view.k * (e.deltaY < 0 ? 1.25 : 0.8)))

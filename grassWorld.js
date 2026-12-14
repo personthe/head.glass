@@ -709,77 +709,97 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
             if (peer.model) peer.model.update(dt, { speed, airborne: peer.group.position.y > floor + 0.08, emote: peer.emote || 0 })
         }
     }
-    // ---------- speech bubbles over people (their drawing, with a tail that always points at them) ----------
-    const BUBBLE = { seconds: 4, maxWidth: 220, gap: 26 }
-    const bubbleLayer = document.createElement('div')
-    bubbleLayer.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;pointer-events:none;z-index:2147481000;overflow:hidden'
-    const tails = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-    tails.setAttribute('style', 'position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible')
-    bubbleLayer.appendChild(tails)
-    document.body.appendChild(bubbleLayer)
+    // ---------- speech bubbles over people (their drawing, in a bubble that takes the place of their name for a few seconds) ----------
+    // The bubble is a picture standing in the 3D world just over the head (the same way the name is), so nothing about the page can hide it.
+    const bubbleScene = new THREE.Scene()            // bubbles are drawn on their own, after the glow / colour effects, so nothing washes them out
+    const BUBBLE = { seconds: 5, maxWidth: 240, pxPerMetre: 120 }
     const SAFE_DRAWING = /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/
+    function bubbleTexture(img, name, colour, flags) {
+        const S = 2                                                          // drawn twice as sharp as it is shown
+        const k = Math.min(1, BUBBLE.maxWidth / img.naturalWidth)
+        const iw = Math.max(1, Math.round(img.naturalWidth * k)), ih = Math.max(1, Math.round(img.naturalHeight * k))
+        const measure = document.createElement('canvas').getContext('2d')
+        let font = Math.max(12, Math.min(18, Math.floor(iw / (name.length * 0.62))))        // the name: as big as fits across the drawing
+        measure.font = `bold ${font}px Arial, Helvetica, sans-serif`
+        const nameW = Math.ceil(measure.measureText(name).width)
+        const PAD = 6, BORDER = 2, HEAD = font + 5, TAIL = 11
+        const innerW = Math.max(iw, nameW), w = innerW + PAD * 2 + BORDER * 2, bodyH = HEAD + ih + PAD * 2 + BORDER * 2
+        const c = document.createElement('canvas'); c.width = w * S; c.height = (bodyH + TAIL) * S
+        const g = c.getContext('2d'); g.scale(S, S)
+        const r = 10, x0 = BORDER / 2, y0 = BORDER / 2, x1 = w - BORDER / 2, y1 = bodyH - BORDER / 2
+        g.beginPath()
+        g.moveTo(x0 + r, y0); g.lineTo(x1 - r, y0); g.arcTo(x1, y0, x1, y0 + r, r); g.lineTo(x1, y1 - r); g.arcTo(x1, y1, x1 - r, y1, r)
+        g.lineTo(w / 2 + 8, y1); g.lineTo(w / 2, bodyH + TAIL - 1); g.lineTo(w / 2 - 8, y1)         // the tail points down at the head
+        g.lineTo(x0 + r, y1); g.arcTo(x0, y1, x0, y1 - r, r); g.lineTo(x0, y0 + r); g.arcTo(x0, y0, x0 + r, y0, r); g.closePath()
+        // pick a background that the ink shows up on: light ink gets a dark bubble, dark ink gets a white one
+        let lum = 0, n = 0
+        try {
+            const t = document.createElement('canvas'); t.width = Math.min(96, img.naturalWidth); t.height = Math.min(96, img.naturalHeight)
+            const tg = t.getContext('2d'); tg.drawImage(img, 0, 0, t.width, t.height)
+            const d = tg.getImageData(0, 0, t.width, t.height).data
+            for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 60) { lum += (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) / 255; n++ }
+        } catch (e) {}
+        const darkBg = n > 0 && lum / n > 0.55
+        const bg = darkBg ? '#15151f' : '#ffffff'
+        g.fillStyle = bg; g.fill(); g.lineJoin = 'round'; g.lineWidth = BORDER + 1; g.strokeStyle = colour || '#888'; g.stroke()
+        g.font = `bold ${font}px Arial, Helvetica, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'
+        if (flags && flags.admin) { const gr = g.createLinearGradient(w / 2 - nameW / 2, 0, w / 2 + nameW / 2, 0); ['#ff2d6f', '#ffb300', '#29d17a', '#2b9bff', '#b24dff'].forEach((col, i, all) => gr.addColorStop(i / (all.length - 1), col)); g.fillStyle = gr }
+        else g.fillStyle = colour || '#888'
+        const ty = BORDER + PAD / 2 + font / 2 + 1
+        g.lineWidth = 3; g.lineJoin = 'round'; g.strokeStyle = darkBg ? '#000' : '#fff'; g.strokeText(name, w / 2, ty)   // outline so any colour name stays readable
+        g.fillText(name, w / 2, ty)
+        g.imageSmoothingEnabled = false
+        g.drawImage(img, (w - iw) / 2, BORDER + PAD / 2 + HEAD, iw, ih)
+        const tex = new THREE.CanvasTexture(c); tex.generateMipmaps = false; tex.minFilter = THREE.LinearFilter
+        return { tex, width: w, height: bodyH + TAIL }
+    }
     function say(name, colour, drawing) {
-        const peer = peers.get(name)
-        if (!peer || !SAFE_DRAWING.test(drawing)) return
-        if (!peer.bubble) {
-            const el = document.createElement('div')
-            el.style.cssText = `position:absolute;left:0;top:0;padding:4px;background:#fff;border:2px solid ${peer.colour};border-radius:10px;box-shadow:0 4px 12px rgba(0,0,0,.35);transform-origin:50% 100%;transition:opacity .35s;opacity:0`
-            const img = document.createElement('img')
-            img.style.cssText = 'display:block;image-rendering:pixelated;position:static;margin:0;width:auto;height:auto'
-            el.appendChild(img)
-            const tail = document.createElementNS('http://www.w3.org/2000/svg', 'polygon')
-            tail.setAttribute('fill', '#fff'); tail.setAttribute('stroke', peer.colour); tail.setAttribute('stroke-width', '2'); tail.setAttribute('stroke-linejoin', 'round')
-            bubbleLayer.appendChild(el); tails.appendChild(tail)
-            peer.bubble = { el, img, tail }
+        let peer = peers.get(name)
+        if (!peer) { const low = String(name).trim().toLowerCase(); for (const [n, pr] of peers) if (n.trim().toLowerCase() === low) { peer = pr; break } }
+        if (!peer) { console.warn('[grass] speech bubble: nobody called "' + name + '" is on the grass (they have to be walking to be seen)'); return }
+        if (!SAFE_DRAWING.test(drawing)) return
+        const img = new Image()
+        img.onload = () => {
+            if (!peers.has(name) && ![...peers.values()].includes(peer)) return
+            try {
+                dropBubble(peer)
+                const { tex, width, height } = bubbleTexture(img, name, peer.colour, peerFlags.get(name))
+                const material = new THREE.SpriteMaterial({ map: tex, depthTest: false, fog: false, transparent: true, toneMapped: false, alphaTest: 0.5, color: 0xffffff, opacity: 1 })   // (a little dimmer: the glow would turn pure white into a blur)
+                const sprite = new THREE.Sprite(material)
+                sprite.center.set(0.5, 0)                                  // the tail's tip is at the bottom middle
+                sprite.renderOrder = 1000; sprite.frustumCulled = false
+                sprite.userData = { w: width / BUBBLE.pxPerMetre, h: height / BUBBLE.pxPerMetre }
+                sprite.position.y = peer.height + 0.05
+                bubbleScene.add(sprite)
+                peer.bubble = { sprite, tex, material, born: performance.now(), until: performance.now() + BUBBLE.seconds * 1000 }
+            } catch (e) { console.warn('[grass] speech bubble', e) }
         }
-        const b = peer.bubble
-        b.img.onload = () => {
-            const s = Math.min(1, BUBBLE.maxWidth / b.img.naturalWidth)
-            b.img.style.width = Math.round(b.img.naturalWidth * s) + 'px'
-            b.img.style.height = Math.round(b.img.naturalHeight * s) + 'px'
-        }
-        b.img.src = drawing
-        b.until = performance.now() + BUBBLE.seconds * 1000
-        requestAnimationFrame(() => { b.el.style.opacity = '1' })
+        img.src = drawing
     }
     function dropBubble(peer) {
-        if (!peer.bubble) return
-        peer.bubble.el.remove(); peer.bubble.tail.remove(); peer.bubble = null
+        const b = peer.bubble
+        if (!b) return
+        bubbleScene.remove(b.sprite); b.tex.dispose(); b.material.dispose()
+        peer.bubble = null
+        if (peer.label) peer.label.visible = true                      // the big name comes back
     }
-    const headPoint = new THREE.Vector3()
     function placeBubbles() {
-        const W = window.innerWidth, H = window.innerHeight, now = performance.now()
+        const now = performance.now()
         for (const peer of peers.values()) {
             const b = peer.bubble
             if (!b) continue
-            if (now > b.until) {                                   // fade, then go
-                b.el.style.opacity = '0'; b.tail.style.opacity = '0'
-                if (now > b.until + 400) dropBubble(peer)
-                continue
-            }
-            headPoint.copy(peer.group.position).y += peer.height + 0.45   // just above the name
-            const dist = headPoint.distanceTo(camera.position)
-            headPoint.project(camera)
-            const visible = headPoint.z < 1 && dist < 60
-            b.el.style.display = visible ? 'block' : 'none'
-            b.tail.style.display = visible ? '' : 'none'
-            if (!visible) continue
-            const tx = (headPoint.x + 1) / 2 * W, ty = (1 - headPoint.y) / 2 * H
-            const s = THREE.MathUtils.clamp(4 / dist, 0.45, 1)       // further away = a smaller bubble
-            const w = b.el.offsetWidth * s, h = b.el.offsetHeight * s
-            let left = tx - w / 2, top = ty - h - BUBBLE.gap * s
-            left = THREE.MathUtils.clamp(left, 8, W - w - 8)
-            top = THREE.MathUtils.clamp(top, 8, H - h - 8)
-            b.el.style.transform = `translate(${left}px, ${top}px) scale(${s})`
-            b.el.style.transformOrigin = '0 0'
-            // the tail: from the bubble's nearest edge to the person (it swings round when the bubble is pushed to the side)
-            const below = ty > top + h / 2
-            const edgeY = below ? top + h - 1 : top + 1
-            const half = Math.min(9 * s + 3, w / 4)
-            const bx = THREE.MathUtils.clamp(tx, left + half + 8, left + w - half - 8)
-            const tipX = tx, tipY = below ? Math.max(ty - 4, edgeY + 4) : Math.min(ty + 4, edgeY - 4)
-            b.tail.setAttribute('points', `${bx - half},${edgeY} ${bx + half},${edgeY} ${tipX},${tipY}`)
-            b.tail.style.opacity = b.el.style.opacity
+            if (now > b.until) { dropBubble(peer); continue }
+            if (peer.label) peer.label.visible = false          // the bubble stands in for the big name while it is up
+            const dist = camera.position.distanceTo(peer.group.position)
+            const k = THREE.MathUtils.clamp(dist / 4, 1, 3)           // further away = bigger in the world, so it stays readable
+            b.sprite.scale.set(b.sprite.userData.w * k, b.sprite.userData.h * k, 1)
+            b.sprite.position.set(peer.group.position.x, peer.group.position.y + peer.height + 0.05, peer.group.position.z)
+            b.material.opacity = 1
+        }
+        if (bubbleScene.children.length) {
+            const ac = renderer.autoClear; renderer.autoClear = false; renderer.clearDepth()
+            renderer.render(bubbleScene, camera)
+            renderer.autoClear = ac
         }
     }
 
@@ -1263,6 +1283,5 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
     api.resumeWalk = () => { if (walk.on && walk.paused) resumeWalk() }
     api.pauseWalk = () => { if (walk.on && !walk.paused) pauseWalk() }
     api.update = update; api.startWalk = startWalk; api.stopWalk = stopWalk; api.scene = scene; api.camera = camera; api.walkMap = walkMap; api._walk = walk; api.exitDoor = exitDoor
-    Object.defineProperty(api, 'walking', { get: () => walk.on })
     return api
 }
