@@ -46,6 +46,9 @@ export const DREAM = {
     waterSpeed: 1,
 }
 
+export const PLAYER_SCALE = 0.9      // how big the players are (1 = as drawn): 10% smaller
+const sizePlayer = (model) => { model.group.scale.setScalar(PLAYER_SCALE); model.height *= PLAYER_SCALE; model.eye *= PLAYER_SCALE; return model }
+
 export const WALK = {
     eye: 1.5,                // eye height above the ground
     speed: 2.6,              // units per second (hold Shift to run)
@@ -443,6 +446,7 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
         buildCharacter(skin).then((model) => {
             if (peer.ticket !== ticket || !peer.group.parent) return
             if (peer.model) peer.group.remove(peer.model.group)
+            sizePlayer(model)
             peer.model = model; peer.height = model.height
             peer.group.add(model.group)
             peer.label.position.y = model.height + 0.22
@@ -648,7 +652,7 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
         buildCharacter(skin).then((model) => {
             if (ticket !== mySkinTicket) return
             if (myModel) scene.remove(myModel.group)
-            myModel = model
+            myModel = sizePlayer(model)
             myModel.group.visible = false
             scene.add(myModel.group)
         }).catch((e) => console.warn('[grass] my character', e))
@@ -723,8 +727,16 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
     const onKeyDown = (e) => {
         if (!walk.on || typing(e)) return
         if (e.key === 'Escape') { stopWalk(); return }
+        const plain = !e.ctrlKey && !e.metaKey && !e.altKey
+        // Tab or E = the same as a right-click: stop and show the windows / walk on again (E keeps its letter while you are typing a message)
+        if (plain && !e.repeat && (e.code === 'Tab' || e.code === 'KeyE')) {
+            if (!walk.paused) { if (performance.now() >= walk.ignoreUntil) { e.preventDefault(); pauseWalk() } }
+            else if (e.code === 'Tab' || !(api.chatBusy && api.chatBusy())) { e.preventDefault(); resumeWalk() }
+            return
+        }
         if (walk.paused || performance.now() < walk.ignoreUntil) return
-        if (e.key === 'Enter' && api.onChatKey) {          // Enter: stop, show the windows and start typing (Enter again sends and walks on)
+        // T or / = open the chat, the same as Enter (they only open it: sending is still Enter / SEND)
+        if ((e.key === 'Enter' || (plain && (e.code === 'KeyT' || e.code === 'Slash'))) && api.onChatKey) {          // Enter: stop, show the windows and start typing (Enter again sends and walks on)
             e.preventDefault()
             pauseWalk()
             api.onChatKey()
@@ -1000,6 +1012,7 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
         dream.uniforms.uTint.value = DREAM.tint; dream.uniforms.uVignette.value = DREAM.vignette; dream.uniforms.uTime.value = time
         uniforms.uSway.value = DREAM.grassSway; uniforms.uWaterSpeed.value = DREAM.waterSpeed
         composer.render(dt)
+        if (api.afterFrame) api.afterFrame()
         placeBubbles()
     }
 

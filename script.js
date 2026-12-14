@@ -2995,11 +2995,15 @@ function startChat() {
             onPeerSkin: (name, skin) => grassWorld && grassWorld.setPeerSkin(name, skin),             // what they drew themselves as
             onCharacter: (skin) => grassWorld && grassWorld.setMySkin(skin),                          // what you drew yourself as
             onPeerFlags: (name, flags) => grassWorld && grassWorld.setPeerFlags && grassWorld.setPeerFlags(name, flags),   // admin colours / muted sign over them
+            onPickWorld: pickWorldPixels,                                                  // the colour picker reading the 3D picture
+            onWalk: () => { if (!grassWorld) return; if (grassWorld.walking && grassWorld.walking()) { grassWorld.resumeWalk && grassWorld.resumeWalk() } else grassWorld.startWalk(); walkPref.set(true) },   // the little walker button: straight into first person
             onCharacterView: (open) => grassWorld && grassWorld.showFront && grassWorld.showFront(open),   // Character window open: the camera shows the front of your character
             onBackToWalk: () => grassWorld && grassWorld.resumeWalk && grassWorld.resumeWalk(),      // sent with Enter / SEND after Enter: walk on
         })
         chatWindows = chat
         if (grassWorld) {
+            grassWorld.chatBusy = () => chat.isTyping()                                  // (E types a letter while you write a message)
+            grassWorld.afterFrame = servePick                                            // (the colour picker reads the grass picture right after it is drawn)
             grassWorld.onUi = (hidden) => chat.setHidden(hidden)                         // walking (glasshead cheat) hides the windows
             grassWorld.onLocalPos = (p) => chat.sendPos(p)                               // ...and shows you to everybody in the chat
             grassWorld.onChatKey = () => chat.startTyping()                              // Enter while walking: type a message
@@ -4142,7 +4146,7 @@ function freeCamCollide(pos, height) {
 //   as see-through figures (40%) with no name. Nothing from the chat room reaches here.
 //   Walking mode also carries over: going through the pink door while walking = you walk on the grass; HOME / the grass door = you walk in the room again.
 // =====================================================================
-const HOME_FIGURE = { opacity: 0.4, height: 1.25 }      // how see-through, and how tall in room units (your eyes are at 1.15)
+const HOME_FIGURE = { opacity: 0.4, height: 1.125 }      // how see-through, and how tall in room units (your eyes are at 1.15)
 const homeFigures = new Map()                            // id -> { group, model, target, yaw, targetYaw }
 let homePresence = null, homeLastSent = ''
 
@@ -4319,6 +4323,33 @@ const titleLookTarget = new THREE.Vector3()
 
 const clock = new THREE.Clock()
 
+// The chat's colour picker asks for one pixel of the 3D picture: it is read right after the next frame is drawn (that is the only moment the
+// browser lets a page read a WebGL canvas), so there is no screen capture and no lag.
+let worldPick = null
+// asks for the n x n pixels around a point of the screen: done(Uint8ClampedArray of n*n RGBA) comes right after the next drawn frame
+let pickId = 0
+const pickWorldPixels = (cx, cy, n, done) => {
+    const id = ++pickId
+    worldPick = { cx, cy, n, done, id }
+    setTimeout(() => { if (worldPick && worldPick.id === id) servePick() }, 250)   // (only for THIS request, and only if no frame came: an old timer must never read the picture at a random moment, that gave black flicker)
+}
+const pickScratch = document.createElement('canvas')
+function servePick() {
+    if (!worldPick) return
+    const p = worldPick; worldPick = null
+    let data = null
+    try {
+        const n = p.n, r = canvas.getBoundingClientRect()
+        const sx = Math.floor((p.cx - r.left) / r.width * canvas.width), sy = Math.floor((p.cy - r.top) / r.height * canvas.height)
+        pickScratch.width = pickScratch.height = n
+        const g = pickScratch.getContext('2d', { willReadFrequently: true })
+        g.clearRect(0, 0, n, n); g.drawImage(canvas, sx - (n >> 1), sy - (n >> 1), n, n, 0, 0, n, n)
+        data = g.getImageData(0, 0, n, n).data
+        let any = false; for (let i = 3; i < data.length; i += 4) if (data[i]) { any = true; break }
+        if (!any) data = null                           // all see-through = the picture was already cleared: not a real reading
+    } catch (e) { /* the picture could not be read */ }
+    p.done(data)
+}
 function animate() {
     window.requestAnimationFrame(animate)
     const dt = Math.min(clock.getDelta(), 0.1)   // seconds since last frame
@@ -4346,6 +4377,7 @@ function animate() {
     sendHomePos()
     updateDoorScene()
     renderer.render(scene, camera)
+    servePick()
     updateTapeWindow()
     updateDiscordText(dt, hoveredWorld?.box === discordBox && !state.leaving)
 }

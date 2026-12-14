@@ -37,8 +37,11 @@ canvas,img.draw{image-rendering:pixelated;image-rendering:crisp-edges}
 .win{position:fixed;display:flex;flex-direction:column;background:#f7f7f4;border:2px solid #1b1b1b;border-radius:6px;box-shadow:0 10px 30px rgba(0,0,0,.45);overflow:hidden;color:#222;font-size:13px;-webkit-user-select:none;user-select:none;touch-action:none}
 .bar{display:flex;align-items:center;height:24px;padding:0 8px;background:#f2a623;color:#fff;font-size:13px;font-weight:bold;text-shadow:0 1px 0 rgba(0,0,0,.35);touch-action:none}
 .bar .grip{margin-left:auto;opacity:.7;letter-spacing:-2px}
-.body{display:block;position:relative;flex:1;min-height:0}
-.rz{position:absolute;right:0;bottom:0;width:16px;height:16px;z-index:20;touch-action:none;border-top-left-radius:4px;background:linear-gradient(135deg,transparent 0 50%,#f2a623 50% 60%,transparent 60% 70%,#f2a623 70% 80%,transparent 80%),#f7f7f4}
+.body{display:block;position:relative;flex:1;min-height:0;background:#f7f7f4}
+.feedwin{background:#a9a9a9 repeating-linear-gradient(to bottom,#a0a0a0 0 2px,#b3b3b3 2px 4px)}   /* the Chat window's grey stripes also run under its bottom strip */
+.foot{display:flex;align-items:center;flex:none;height:14px}   /* the bottom strip of a resizable window: the grab corner lives here, so it never covers the content */
+.rz{position:static;flex:none;width:14px;height:14px;margin-left:auto;touch-action:none;border-top-left-radius:4px;background:linear-gradient(135deg,transparent 0 50%,#f2a623 50% 60%,transparent 60% 70%,#f2a623 70% 80%,transparent 80%)}
+.foot .err{flex:1;min-width:0;height:14px;line-height:14px;padding:0 8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .layer{display:block}
 button{font:inherit;color:#222}
 /* name window */
@@ -51,11 +54,9 @@ button{font:inherit;color:#222}
 .btn:hover{background:#ffe9b0}
 .btn:active{background:#f6c860}
 /* feed */
-.feed{display:block;height:100%;overflow:auto;padding:6px;background:#a9a9a9 repeating-linear-gradient(to bottom,#a0a0a0 0 2px,#b3b3b3 2px 4px)}
+.feed{display:block;height:100%;overflow-x:hidden;overflow-y:auto;padding:6px;background:#a9a9a9 repeating-linear-gradient(to bottom,#a0a0a0 0 2px,#b3b3b3 2px 4px)}
 .feed::-webkit-scrollbar,.who::-webkit-scrollbar,.savedwin .body::-webkit-scrollbar{width:10px;height:10px}
 .feed::-webkit-scrollbar-thumb,.who::-webkit-scrollbar-thumb,.savedwin .body::-webkit-scrollbar-thumb{background:#f2a623;border-radius:5px}
-.feed::-webkit-scrollbar-track:vertical,.who::-webkit-scrollbar-track:vertical,.savedwin .body::-webkit-scrollbar-track:vertical{margin-bottom:18px}
-.feed::-webkit-scrollbar-track:horizontal,.who::-webkit-scrollbar-track:horizontal,.savedwin .body::-webkit-scrollbar-track:horizontal{margin-right:18px}
 .feed::-webkit-scrollbar-corner,.who::-webkit-scrollbar-corner{background:transparent}
 .feed::-webkit-scrollbar-thumb{background:#f2a623;border-radius:5px}
 .mini{transition:opacity .6s;opacity:0;position:fixed;right:10px;top:12vh;width:300px;height:62vh;display:none;overflow-y:auto;padding:6px;pointer-events:none;background:rgba(20,18,30,.28);border:1px solid rgba(255,255,255,.35);border-radius:8px;scrollbar-width:none;-webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 12%)}
@@ -68,7 +69,7 @@ button{font:inherit;color:#222}
 .when{position:absolute;right:4px;top:2px;z-index:3;font-size:10px;line-height:12px;color:#666;background:rgba(255,255,255,.85);padding:0 4px;border-radius:4px;pointer-events:none;white-space:nowrap}
 .line .when{position:static;float:right;margin-left:8px;background:none;color:#aaa}
 .mini .when{font-size:9px}
-.charbtn{flex:none!important;height:26px;font-size:11px;color:#5a2a9a!important;background:linear-gradient(#f6f0ff,#e4d8f6)!important;border-color:#8a6ab0!important}
+.charbtn{flex:0 1 26px!important;min-height:20px;font-size:11px;color:#5a2a9a!important;background:linear-gradient(#f6f0ff,#e4d8f6)!important;border-color:#8a6ab0!important}
 .charwin .body{display:flex;gap:6px;padding:6px}
 .charmain{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;gap:4px}
 .charhead{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
@@ -122,27 +123,41 @@ button{font:inherit;color:#222}
 .tool.word{font-size:10px;font-weight:bold}
 .tool:hover{border-color:#f2a623}
 .tool.on{background:#f2a623;border-color:#b06a00;color:#fff}
-.tool .sw{display:inline-block;width:16px;height:16px;border:1px solid #333;vertical-align:middle}
+.tool .sw{display:inline-block;width:18px;height:18px;border:1px solid #333;border-radius:50%;vertical-align:middle;background:linear-gradient(to right,transparent 50%,var(--cur,#000) 50%),conic-gradient(#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)}   /* a mini colour wheel: the left half is every colour, the right half is the colour you have */
 .sep{display:none}
 .paper{position:relative;flex:1;min-width:0;min-height:0;border:2px solid #f2a623;border-radius:7px;overflow:hidden;background:#fff repeating-linear-gradient(to bottom,transparent 0 calc(var(--k)*${LINE}px - 1px),#f6dcb4 calc(var(--k)*${LINE}px - 1px) calc(var(--k)*${LINE}px))}
 .paper canvas{position:absolute;left:0;top:0;display:block}
 .paper canvas.ink{touch-action:none}
-.side{display:flex;flex-direction:column;justify-content:space-between;gap:6px;flex:none;width:64px}
+.side{display:flex;flex-direction:column;justify-content:space-between;gap:6px;flex:none;width:64px;min-height:0;overflow:hidden}
 .big{display:block;width:64px;flex:1;min-height:22px;border:1px solid #9a9a9a;border-radius:6px;background:linear-gradient(#fdfdfd,#e0e0e0);font-size:12px;font-weight:bold;padding:0}
 .big:hover{background:#ffe9b0}
 .big:active{background:#f6c860}
-.big.home{flex:none;height:34px;background:linear-gradient(#ffd9d9,#f2b0b0);border-color:#a05050}
+.big.walkbtn{flex:0 1 34px;min-height:22px;display:flex;align-items:center;justify-content:center;background:linear-gradient(#e6f6e0,#bfe3b4);border-color:#4f8a45}
+.big.walkbtn svg{width:26px;height:26px;display:block;color:#1f4a1a}
+.big.home{flex:0 1 34px;min-height:22px;background:linear-gradient(#ffd9d9,#f2b0b0);border-color:#a05050}
 .err{display:block;color:#d01020;font-size:12px;height:16px;padding:0 8px 4px}
 /* pop-ups (colour, size) */
 .pop{position:absolute;left:76px;top:6px;z-index:5;background:#fffdf6;border:2px solid #f2a623;border-radius:7px;padding:8px;box-shadow:0 6px 18px rgba(0,0,0,.3);display:block}
-.pop .swatches{display:grid;grid-template-columns:repeat(8,20px);gap:4px;margin-top:8px}
+.pop .swatches{display:grid;grid-template-columns:repeat(10,20px);gap:4px;margin-top:8px}
 .pop .swatches span{display:block;width:20px;height:20px;border:1px solid #444}
 .pop .swatches span.on{outline:2px solid #e0182d;outline-offset:1px}
 .pop .wheelrow{display:flex;gap:10px;align-items:stretch}
 .pop canvas.wheel{display:block;width:140px;height:140px;touch-action:none;image-rendering:auto}
 .pop canvas.val{display:block;width:18px;height:140px;touch-action:none;border:1px solid #888;image-rendering:auto}
-.pop .now{display:block;width:44px;height:44px;border:1px solid #333}
-.pop .hex{display:block;font-size:11px;margin-top:4px;font-family:monospace}
+.pop .now{display:block;width:64px;height:44px;border:1px solid #333}
+.pop .nowcol{display:flex;flex-direction:column;gap:4px;width:64px}
+.pop .hexin{display:block;width:64px;box-sizing:border-box;font:11px monospace;padding:2px 3px;border:1px solid #888;border-radius:3px;-webkit-user-select:text;user-select:text;background:#fff;color:#222}
+.pop .copybtn{display:block;width:64px;font-size:11px;padding:2px 0;border:1px solid #9a9a9a;border-radius:4px;background:linear-gradient(#fdfdfd,#e0e0e0)}
+.pop .copybtn:hover{background:#ffe9b0}
+.pop .editbar{align-items:center;gap:6px;margin:-2px 0 8px;padding:4px 6px;font-size:11px;color:#555;background:#efe6cf;border-radius:5px;box-shadow:inset 0 2px 4px rgba(0,0,0,.35),inset 0 0 0 1px rgba(0,0,0,.15)}
+.pop .editbar i{display:block;flex:none;width:14px;height:14px;border:1px solid #333;border-radius:3px}
+.loupe{position:fixed;z-index:2147483647;pointer-events:none;padding:4px;background:#fffdf6;border:2px solid #1b1b1b;border-radius:10px;box-shadow:0 8px 22px rgba(0,0,0,.5);transform-origin:20% 20%;animation:loupein .14s cubic-bezier(.2,1.5,.35,1)}
+.loupe canvas{display:block;width:126px;height:126px;image-rendering:pixelated;border-radius:4px}
+.loupelabel{display:flex;align-items:center;gap:6px;margin-top:4px;font:11px monospace;color:#222}
+.loupelabel i{display:block;width:14px;height:14px;border:1px solid #333;border-radius:3px}
+@keyframes loupein{from{transform:scale(.3);opacity:0}to{transform:scale(1);opacity:1}}
+.win.popin{will-change:transform}
+.pop .swatches span.edit{outline:2px dashed #2a64e0;outline-offset:1px}
 .pop input[type=range]{width:180px;display:block}
 .pop canvas.demo{display:block;margin-top:8px;border:1px solid #ddd;background:#fff;width:180px;height:70px}
 .pop .sizenum{display:inline-block;margin-left:6px;font-size:12px;font-weight:bold}
@@ -151,7 +166,7 @@ button{font:inherit;color:#222}
 .savedwin .body{padding:8px;overflow-y:auto}
 .bar .x{margin-left:8px;width:18px;height:18px;line-height:15px;border:1px solid #6b4a00;border-radius:4px;background:#fff;color:#222;font-size:13px;font-weight:bold;text-align:center;padding:0;text-shadow:none}
 .bar .x:hover{background:#ffd0d0}
-.big.namebtn{flex:none;height:26px;font-size:11px;color:#a01010;background:linear-gradient(#fff4f4,#f6dede);border-color:#b07070}
+.big.namebtn{flex:0 1 26px;min-height:20px;font-size:11px;color:#a01010;background:linear-gradient(#fff4f4,#f6dede);border-color:#b07070}
 .saved div{position:relative;display:block;border:1px solid #bbb;border-radius:4px;background:#fff;height:70px;overflow:hidden}
 .saved div:hover{border-color:#f2a623}
 .saved img{display:block;width:100%;height:100%;object-fit:contain;position:static;image-rendering:auto}
@@ -192,6 +207,7 @@ button{font:inherit;color:#222}
 `
 
 const ICON = {
+    walker: '<svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M12,1C10.89,1 10,1.9 10,3C10,4.11 10.89,5 12,5C13.11,5 14,4.11 14,3A2,2 0 0,0 12,1M10,6C9.73,6 9.5,6.11 9.31,6.28H9.3L4,11.59L5.42,13L9,9.41V22H11V15H13V22H15V9.41L18.58,13L20,11.59L14.7,6.28C14.5,6.11 14.27,6 14,6"/></svg>',  // (Material Design Icons "human-handsdown", Apache 2.0)
     pen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 20l1.2-4.6L16.5 4.1a2 2 0 0 1 2.8 0l.6.6a2 2 0 0 1 0 2.8L8.6 18.8z"/><path d="M14.5 6l3.5 3.5"/></svg>',
     eraser: '<svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3.5 14.5l9-9a2 2 0 0 1 2.8 0l4.2 4.2a2 2 0 0 1 0 2.8L13 19H8z" fill="#f4a6b8"/><path d="M3.5 14.5L8 19h5l3.5-3.5-6.7-6.7z" fill="#fff"/><path d="M8 19h12" fill="none"/></svg>',
     fill: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M10 3.5l8 8-6.5 6.5a2 2 0 0 1-2.8 0L3.5 12.8a2 2 0 0 1 0-2.8z" fill="#fff"/><path d="M4.2 11.5h13" /><path d="M5 12.3l4.7 4.7a1.4 1.4 0 0 0 2 0l5-5z" fill="var(--fill,#3a6fd8)" stroke="none"/><path d="M7.5 6L5 3.5"/><path d="M20 14.5c1.2 1.8 1.8 3 1.8 3.8a1.8 1.8 0 0 1-3.6 0c0-.8.6-2 1.8-3.8z" fill="var(--fill,#3a6fd8)"/></svg>',
@@ -201,7 +217,7 @@ const ICON = {
     // load = a stack of your saved pictures (open your collection)
     load: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="8" y="2.5" width="13" height="11" rx="1.5" fill="#e8e8e8"/><rect x="5" y="5.5" width="13" height="11" rx="1.5" fill="#f4f4f4"/><rect x="2" y="8.5" width="13" height="11" rx="1.5" fill="#fff"/><path d="M3.8 17.5l3.2-3.8 2.3 2.5 1.7-1.8 2.4 3.1" fill="#bfe3ff"/><circle cx="6" cy="12" r="1.2" fill="#ffd34d"/></svg>',
     // picker = an eyedropper (take a colour from anything on the screen)
-    picker: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="M14.5 6.5l3 3"/><path d="M13 5l1.8-1.8a2.3 2.3 0 0 1 3.2 0l2.8 2.8a2.3 2.3 0 0 1 0 3.2L19 11"/><path d="M12 7l5 5-8.5 8.5H6.5v-2.5z" fill="#fff"/><path d="M8.6 15.4l3.4 0-3 3H7.6v-1z" fill="var(--pick,#3a6fd8)" stroke="none"/><path d="M3 21l3.5-3.5"/></svg>',
+    picker: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 9-8.414 8.414A2 2 0 0 0 3 18.828v1.344a2 2 0 0 1-.586 1.414A2 2 0 0 1 3.828 21h1.344a2 2 0 0 0 1.414-.586L15 12"/><path d="m18 9 .4.4a1 1 0 1 1-3 3l-3.8-3.8a1 1 0 1 1 3-3l.4.4 3.4-3.4a1 1 0 1 1 3 3z"/><path d="m2 22 .414-.414"/></svg>',  // (Lucide, ISC licence)
     // mute = a speaker with a line through it
     mute: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"><path d="M3.5 9.5h3.5l5-4v13l-5-4H3.5z" fill="currentColor"/><path d="M16 9l5 6M21 9l-5 6"/></svg>',
 }
@@ -232,7 +248,7 @@ function hexToHsv(hex) {
     return { h: ((hh / 6) + 1) % 1, s: max ? d / max : 0, v: max }
 }
 
-export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename = () => {}, onPeersReset = () => {}, onSay = () => {}, onPeerSkin = () => {}, onCharacter = () => {}, onBackToWalk = () => {}, onPeerFlags = () => {}, onCharacterView = () => {} } = {}) {
+export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename = () => {}, onPeersReset = () => {}, onSay = () => {}, onPeerSkin = () => {}, onCharacter = () => {}, onBackToWalk = () => {}, onPeerFlags = () => {}, onCharacterView = () => {}, onWalk = () => {}, onPickWorld = null } = {}) {
     // onCharacterView(open): the Character window opened / closed (the camera turns to show the front of your character)
     // onPeerFlags(name, { admin, mute }): somebody became the admin / was muted or unmuted (for their name over them on the grass)
     // onPeerSkin(name, character): what somebody drew themselves as.  onCharacter(character): you saved your own
@@ -274,10 +290,10 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         win.style.left = (saved.x ?? d.x) + 'px'; win.style.top = (saved.y ?? d.y) + 'px'
         const w = saved.w ?? d.w, hh = saved.h ?? d.h
         if (w) win.style.width = w + 'px'
-        if (hh) win.style.height = hh + 'px'
+        if (hh) win.style.height = Math.max(hh, resize ? resize[1] : 0) + 'px'      // (never smaller than the least it can be dragged to)
         const remember = () => { layout[id] = { x: win.offsetLeft, y: win.offsetTop, ...(resize ? { w: win.offsetWidth, h: win.offsetHeight } : {}) }; saveLayout() }
-        if (id === 'character') win.style.zIndex = '100000'      // the Character window always stays above the others (it can still be dragged about)
-        else win.addEventListener('pointerdown', () => { win.style.zIndex = String(++topZ) })
+        win.style.zIndex = String(++topZ)                          // a window opens on top of the others, then goes up and down like the rest when clicked
+        win.addEventListener('pointerdown', () => { win.style.zIndex = String(++topZ) })
         // drag by the title bar
         const bar = win.firstChild
         if (onClose) {
@@ -298,7 +314,8 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         // resize from the bottom-right corner
         if (resize) {
             const grip = h('div', 'rz', { title: 'drag to resize' })
-            win.appendChild(grip)
+            const foot = h('div', 'foot', {}, [grip])
+            win.appendChild(foot)
             grip.addEventListener('pointerdown', (e) => {
                 if (e.button !== 0) return
                 e.preventDefault(); e.stopPropagation()
@@ -313,8 +330,16 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
                 grip.addEventListener('pointermove', move); grip.addEventListener('pointerup', up); grip.addEventListener('pointercancel', up)
             })
         }
-        requestAnimationFrame(() => { keepOnScreen(win); if (onResize) onResize() })
+        requestAnimationFrame(() => { keepOnScreen(win); if (onResize) onResize(); popIn(win, 0) })
         return { win, body }
+    }
+    // a window slides in from the nearest edge of the screen and settles with a bounce
+    function popIn(win, delay) {
+        if (!win.animate || !win.offsetWidth || !win.isConnected) return
+        const cx = win.offsetLeft + win.offsetWidth / 2, cy = win.offsetTop + win.offsetHeight / 2, W = window.innerWidth, H = window.innerHeight
+        const d = [cx, W - cx, cy, H - cy], m = Math.min(...d), side = d.indexOf(m), far = 90
+        const from = side === 0 ? `translateX(${-far}px)` : side === 1 ? `translateX(${far}px)` : side === 2 ? `translateY(${-far}px)` : `translateY(${far}px)`
+        win.animate([{ transform: from + ' scale(.94)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 520, delay: delay || 0, easing: 'cubic-bezier(.3,1.75,.45,1)', fill: 'backwards' })
     }
     function keepOnScreen(win) {
         if (!win.offsetWidth && !win.offsetHeight) return      // hidden (walking): a hidden window measures 0 x 0 and would be pushed to the corner
@@ -487,6 +512,27 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         const fw = makeWindow('feed', 'Chat', 'feedwin', () => ({ x: 5, y: 4, w: Math.min(472, W - 160), h: 408 }), { resize: [220, 140] })
         feed = h('div', 'feed')
         fw.body.appendChild(feed)
+        // clicking a message in the Chat window: the window grows or shrinks (a quick, sharp slide) to fit that message
+        feed.addEventListener('click', (e) => {
+            const box = e.target.closest && e.target.closest('.msg')
+            if (!box || !feed.contains(box) || String(window.getSelection && window.getSelection()).length) return
+            const win = fw.win
+            const extraW = win.offsetWidth - feed.clientWidth, extraH = win.offsetHeight - feed.clientHeight
+            const wantW = box.offsetWidth + 12 + extraW + 2, wantH = box.offsetHeight + 12 + extraH + 2
+            const w = Math.round(Math.max(220, Math.min(window.innerWidth - win.offsetLeft - 4, wantW)))
+            const hh = Math.round(Math.max(140, Math.min(window.innerHeight - win.offsetTop - 4, wantH)))
+            if (w === win.offsetWidth && hh === win.offsetHeight) return
+            const MS = 200
+            win.style.transition = `width ${MS}ms cubic-bezier(.2,.9,.25,1), height ${MS}ms cubic-bezier(.2,.9,.25,1)`
+            win.style.width = w + 'px'; win.style.height = hh + 'px'
+            const t0 = performance.now()
+            const follow = (now) => {                                  // keeps the clicked message at the top while the window moves
+                feed.scrollTop += box.getBoundingClientRect().top - feed.getBoundingClientRect().top - 6
+                if (now - t0 < MS + 40) requestAnimationFrame(follow)
+                else { win.style.transition = ''; layout.feed = { x: win.offsetLeft, y: win.offsetTop, w: win.offsetWidth, h: win.offsetHeight }; saveLayout(); }
+            }
+            requestAnimationFrame(follow)
+        })
         addLine('Now entering ', me.name + ' (you)')
         for (const m of history || []) feed.appendChild(messageNode(m))
         feed.scrollTop = feed.scrollHeight
@@ -498,7 +544,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         drawWho()
 
         // --- message (top left, 624 x 624; drag its corner to change the size of what you draw) ---
-        const cw = makeWindow('compose', 'Message', 'compose', () => ({ x: 6, y: 415, w: Math.min(469, W - 160), h: 262 }), { resize: [200, 150], onResize: () => fitPaper() })
+        const cw = makeWindow('compose', 'Message', 'compose', () => ({ x: 6, y: 415, w: Math.min(469, W - 160), h: 262 }), { resize: [200, 200], onResize: () => fitPaper() })
         buildComposer(cw.win, cw.body)
     }
 
@@ -590,35 +636,126 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     // the colour picker (eyedropper): Chrome / Edge let you take the colour of any pixel on the screen, the 3D grass
     // and the windows included. Other browsers: the next click on a drawing in a window takes its colour.
     const toHex = (r, g, b) => '#' + [r, g, b].map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('')
-    function pickColour(done) {
-        if (window.EyeDropper) {
-            new window.EyeDropper().open().then((res) => {
-                let c = res && res.sRGBHex
-                const m = c && /^rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(c)
-                if (m) c = toHex(+m[1], +m[2], +m[3])
-                if (c && /^#[0-9a-f]{6}$/i.test(c)) { tool.color = c.toLowerCase(); done() }
-            }).catch(() => {})                 // Esc = no change
-            return
+    // the palette under the colour wheel: starts as the 16 stock colours; every colour you pick is added (new ones go on the end, the rows wrap)
+    const PAL_KEY = 'gh-chat-palette', PAL_MAX = 64
+    let palette = (() => { try { const a = JSON.parse(localStorage.getItem(PAL_KEY)); if (Array.isArray(a) && a.length && a.every((c) => /^#[0-9a-f]{6}$/.test(c))) return a.slice(0, PAL_MAX) } catch (e) {} return PALETTE.slice() })()
+    const savePalette = () => { try { localStorage.setItem(PAL_KEY, JSON.stringify(palette)) } catch (e) {} }
+    const palViews = new Set()                    // open colour pickers (they redraw their swatches when the palette changes)
+    function addToPalette(c) {
+        c = String(c).toLowerCase()
+        if (!/^#[0-9a-f]{6}$/.test(c) || palette.includes(c)) return
+        palette.push(c)
+        if (palette.length > PAL_MAX) palette.splice(PALETTE.length, 1)      // full: the oldest added colour goes
+        savePalette(); for (const f of [...palViews]) f()
+    }
+    // a pop-up that has grown taller than its window: the window grows with it (so nothing needs scrolling)
+    function growFor(pop) {
+        const win = pop.isConnected && pop.closest && pop.closest('.win'); if (!win) return
+        const needH = pop.offsetTop + pop.offsetHeight + 8, needW = pop.offsetLeft + pop.offsetWidth + 8
+        const frameH = win.offsetHeight - win.clientHeight, frameW = win.offsetWidth - win.clientWidth
+        let changed = false
+        if (win.clientHeight < needH) { win.style.height = Math.min(window.innerHeight - win.offsetTop - 4, needH + frameH) + 'px'; changed = true }
+        if (win.clientWidth < needW) { win.style.width = Math.min(window.innerWidth - win.offsetLeft - 4, needW + frameW) + 'px'; changed = true }
+        if (changed) { try { fitPaper() } catch (e) {} }
+    }
+    // The colour picker. The browser's own eyedropper films the whole screen (it was slow, and froze other programs), so this one
+    // reads the pixel itself: from a drawing / picture in a window, or from the 3D world on the very next frame (no screen capture).
+    function pickColour(done) { clickPick(done) }
+    // Press and HOLD (after clicking the picker button): a close-up pixel grid pops up next to the pointer; let go to take the middle pixel.
+    const LOUPE_N = 9, LOUPE_CELL = 14
+    function clickPick(done) {
+        const css = '*{cursor:crosshair!important}'
+        const st1 = document.createElement('style'); st1.textContent = css; document.head.appendChild(st1)
+        const st2 = document.createElement('style'); st2.textContent = css; shadow.appendChild(st2)
+        const swallow = (e) => { e.stopPropagation(); e.preventDefault() }
+        const SWALLOW = ['mousedown', 'mouseup', 'click', 'pointerup', 'contextmenu']
+        let finished = false, holding = false, loupe = null, grid = null, label = null, chip = null, lastHex = null, good = null, px = 0, py = 0, token = 0
+        const SIZE = LOUPE_N * LOUPE_CELL
+        function finish(colour) {
+            if (finished) return; finished = true; holding = false; token++
+            for (const [t, f, c] of LISTEN) window.removeEventListener(t, f, c)
+            st1.remove(); st2.remove(); if (loupe) loupe.remove()
+            setTimeout(() => { for (const t of SWALLOW) window.removeEventListener(t, swallow, true) }, 60)   // (the click that picked must not also press something)
+            if (colour) { tool.color = colour; addToPalette(colour); done() }
         }
-        const once = (e) => {
-            window.removeEventListener('pointerdown', once, true)
-            const t = e.composedPath()[0]
-            let src = null
-            if (t && t.tagName === 'CANVAS') src = t
-            else if (t && t.tagName === 'IMG' && t.complete) src = t
-            if (!src) return
+        function showLoupe() {
+            loupe = h('div', 'loupe'); grid = h('canvas', '', { width: SIZE, height: SIZE })
+            chip = h('i'); label = h('span', '', { text: '' })
+            loupe.append(grid, h('div', 'loupelabel', {}, [chip, label]))
+            shadow.appendChild(loupe)                                   // (the quick zoom-in is the CSS animation on .loupe)
+            moveLoupe()
+        }
+        function moveLoupe() {
+            if (!loupe) return
+            const w = SIZE + 8, hh = SIZE + 34
+            let x = px + 22, y = py + 22
+            if (x + w > window.innerWidth - 4) x = px - 22 - w
+            if (y + hh > window.innerHeight - 4) y = py - 22 - hh
+            loupe.style.left = Math.max(4, x) + 'px'; loupe.style.top = Math.max(4, y) + 'px'
+        }
+        // draws the n x n pixels (RGBA) as a zoomed grid, the middle one boxed
+        function drawGrid(data) {
+            if (!grid) return
+            const g = grid.getContext('2d'), n = LOUPE_N, c = LOUPE_CELL, mid = n >> 1
+            g.clearRect(0, 0, SIZE, SIZE)
+            for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+                const i = (y * n + x) * 4, a = data ? data[i + 3] : 0
+                if (a > 0) { g.fillStyle = `rgb(${data[i]},${data[i + 1]},${data[i + 2]})`; g.fillRect(x * c, y * c, c, c) }
+                else { g.fillStyle = (x + y) % 2 ? '#d8d8d8' : '#f2f2f2'; g.fillRect(x * c, y * c, c, c) }
+            }
+            g.strokeStyle = 'rgba(0,0,0,.28)'; g.lineWidth = 1; g.beginPath()
+            for (let i = 0; i <= n; i++) { g.moveTo(i * c + .5, 0); g.lineTo(i * c + .5, SIZE); g.moveTo(0, i * c + .5); g.lineTo(SIZE, i * c + .5) }
+            g.stroke()
+            g.strokeStyle = '#000'; g.lineWidth = 2; g.strokeRect(mid * c + 1, mid * c + 1, c - 2, c - 2)
+            g.strokeStyle = '#fff'; g.lineWidth = 1; g.strokeRect(mid * c + 2.5, mid * c + 2.5, c - 5, c - 5)
+            const j = (mid * n + mid) * 4
+            lastHex = data && data[j + 3] > 0 ? toHex(data[j], data[j + 1], data[j + 2]) : null
+            label.textContent = lastHex || 'nothing here'; chip.style.background = lastHex || 'transparent'
+        }
+        // the pixels around the pointer: from the 3D world (next drawn frame), or from the picture / drawing under it
+        function sample() {
+            if (!holding || finished) return
+            const mine = ++token
+            const all = shadow.elementsFromPoint ? shadow.elementsFromPoint(px, py) : []
+            const overWindow = all.some((t) => t.classList && (t.classList.contains('win') || t.classList.contains('mini')))
+            if (!overWindow) {
+                if (!onPickWorld) { drawGrid(null); return }
+                onPickWorld(px, py, LOUPE_N, (data) => { if (mine !== token || !holding) return; if (data) { good = data; drawGrid(data) }; requestAnimationFrame(sample) })   // (a missed reading keeps the last good picture instead of flashing)
+                return
+            }
+            let data = null
+            for (const src of all.filter((t) => t && (t.tagName === 'CANVAS' || (t.tagName === 'IMG' && t.complete)) && t !== grid)) {
+                const r = src.getBoundingClientRect(), w = src.width || src.naturalWidth, hh = src.height || src.naturalHeight
+                const x = Math.floor((px - r.left) * w / r.width), y = Math.floor((py - r.top) * hh / r.height), half = LOUPE_N >> 1
+                try {
+                    const c = document.createElement('canvas'); c.width = c.height = LOUPE_N
+                    const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(src, x - half, y - half, LOUPE_N, LOUPE_N, 0, 0, LOUPE_N, LOUPE_N)
+                    const d = g.getImageData(0, 0, LOUPE_N, LOUPE_N).data
+                    if (d[((half * LOUPE_N) + half) * 4 + 3] > 0 || !data) data = d
+                    if (d[((half * LOUPE_N) + half) * 4 + 3] > 0) break
+                } catch (err) { /* a picture we may not read */ }
+            }
+            drawGrid(data)
+            requestAnimationFrame(sample)
+        }
+        const esc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); finish(null) } }
+        const down = (e) => {
+            if (e.button !== 0) { finish(null); return }
             e.preventDefault(); e.stopPropagation()
-            const r = src.getBoundingClientRect()
-            const w = src.width || src.naturalWidth, hh = src.height || src.naturalHeight
-            const x = Math.floor((e.clientX - r.left) * w / r.width), y = Math.floor((e.clientY - r.top) * hh / r.height)
-            try {
-                const c = document.createElement('canvas'); c.width = 1; c.height = 1
-                const g = c.getContext('2d'); g.drawImage(src, x, y, 1, 1, 0, 0, 1, 1)
-                const d = g.getImageData(0, 0, 1, 1).data
-                if (d[3] > 0) { tool.color = toHex(d[0], d[1], d[2]); done() }
-            } catch (err) { /* a picture we may not read */ }
+            for (const t of SWALLOW) window.addEventListener(t, swallow, true)
+            holding = true; px = e.clientX; py = e.clientY
+            showLoupe(); sample()
         }
-        setTimeout(() => window.addEventListener('pointerdown', once, true), 0)
+        const move = (e) => { if (!holding || released) return; px = e.clientX; py = e.clientY; moveLoupe() }
+        let released = false
+        const up = () => {                                  // let go: take the boxed pixel (a very quick click waits a moment for the first reading)
+            if (!holding || released) return; released = true
+            const t0 = performance.now()
+            const wait = () => { if (lastHex || performance.now() - t0 > 500) finish(lastHex); else requestAnimationFrame(wait) }
+            wait()
+        }
+        const LISTEN = [['pointerdown', down, true], ['pointermove', move, true], ['pointerup', up, true], ['pointercancel', () => finish(null), true], ['keydown', esc, true]]
+        setTimeout(() => { if (!finished) for (const [t, f, c] of LISTEN) window.addEventListener(t, f, c) }, 0)
     }       // mode: pen | text | eraser
     let ink = null, inkCtx = null, words = null, wordsCtx = null, paper = null
     let texts = []           // [{ x, y, color, size, text }] written with the text tool
@@ -680,7 +817,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             pen.classList.toggle('on', tool.mode === 'pen'); txt.classList.toggle('on', tool.mode === 'text'); eraser.classList.toggle('on', tool.mode === 'eraser'); fillBtn.classList.toggle('on', tool.mode === 'fill')
             fillBtn.style.setProperty('--fill', tool.color); pickBtn.style.setProperty('--pick', tool.color)
             paper.classList.toggle('text', tool.mode === 'text')
-            swatch.style.background = tool.color
+            swatch.style.setProperty('--cur', tool.color)
             sizeBtn.style.fontSize = Math.round(7 + Math.min(tool.size, 56) * 0.3) + 'px'   // the dot grows with the pen size
         }
         sync()
@@ -694,11 +831,14 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         nameBtn = h('button', 'big namebtn', { type: 'button', text: 'username', title: 'change your name' })
         nameBtn.addEventListener('click', () => startRename())
         side.append(sendBtn, homeBtn, nameBtn)
+        sideEl = side; homeEl = homeBtn
+        addWalkButton()
         addCharButton()
 
         body.append(tools, paper, side)
         errLine = h('span', 'err')
-        win.appendChild(errLine)
+        const foot = win.querySelector('.foot')
+        if (foot) foot.insertBefore(errLine, foot.firstChild); else win.appendChild(errLine)
         muteBar = h('div', 'mutebar')
         win.appendChild(muteBar)
         updateMuteBar()
@@ -728,7 +868,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
                 pop.append(h('label', '', {}, [document.createTextNode('Pen and text size'), num]), range, demo)
                 paint()
             }
-            win.appendChild(pop)
+            win.appendChild(pop); requestAnimationFrame(() => growFor(pop))
         }
         win.addEventListener('pointerdown', (e) => { if (pop && !pop.contains(e.composedPath()[0]) && !e.composedPath().includes(colorBtn) && !e.composedPath().includes(sizeBtn)) { pop.remove(); pop = null } })
 
@@ -745,7 +885,12 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         const SZ = 140
         const wheel = h('canvas', 'wheel', { width: SZ, height: SZ })
         const val = h('canvas', 'val', { width: 18, height: SZ })
-        const now = h('span', 'now'), hex = h('span', 'hex')
+        const now = h('span', 'now')
+        const hex = h('input', 'hexin', { type: 'text', maxlength: '7', spellcheck: 'false', title: 'type or paste a colour like #7ad000' })
+        const copyBtn = h('button', 'copybtn', { type: 'button', text: 'copy', title: 'copy this colour number' })
+        let edit = null                                              // the palette colour being changed (right-click one), or null
+        const edBar = h('div', 'editbar'), edChip = h('i'), edText = h('span', '', { text: 'Changing this colour: right-click it again to stop' })
+        edBar.append(edChip, edText); edBar.style.display = 'none'
         const wg = wheel.getContext('2d'), vg = val.getContext('2d')
         const img = wg.createImageData(SZ, SZ)
         function drawWheel() {
@@ -768,14 +913,17 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             const vy = (1 - hsv.v) * (SZ - 4) + 2
             vg.fillRect(0, vy - 2, 18, 4); vg.strokeRect(0.5, vy - 2.5, 17, 5)
             tool.color = hsvToHex(hsv.h, hsv.s, hsv.v)
-            now.style.background = tool.color; hex.textContent = tool.color
+            now.style.background = tool.color
+            if (shadow.activeElement !== hex) hex.value = tool.color
+            if (edit !== null) { palette[edit] = tool.color; savePalette(); edChip.style.background = tool.color }
+            renderSwatches()
             if (current) { current.color = tool.color; render() }
             sync()
         }
-        const dragOn = (el, fn) => {
+        const dragOn = (el, fn, end) => {
             el.addEventListener('pointerdown', (e) => {
                 e.preventDefault(); el.setPointerCapture(e.pointerId); fn(e)
-                const mv = (ev) => fn(ev), up = () => { el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', up) }
+                const mv = (ev) => fn(ev), up = () => { el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', up); if (end) end() }
                 el.addEventListener('pointermove', mv); el.addEventListener('pointerup', up)
             })
         }
@@ -784,15 +932,38 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             hsv.h = ((Math.atan2(y, x) / (Math.PI * 2)) + 1) % 1; hsv.s = Math.min(1, Math.hypot(x, y))
             if (hsv.v < 0.15) hsv.v = 1          // picking a colour while the brightness is at black: show the colour
             drawWheel()
-        })
-        dragOn(val, (e) => { const r = val.getBoundingClientRect(); hsv.v = Math.min(1, Math.max(0, 1 - (e.clientY - r.top) / r.height)); drawWheel() })
+        }, () => { if (edit === null) addToPalette(tool.color) })
+        dragOn(val, (e) => { const r = val.getBoundingClientRect(); hsv.v = Math.min(1, Math.max(0, 1 - (e.clientY - r.top) / r.height)); drawWheel() }, () => { if (edit === null) addToPalette(tool.color) })
         const swatches = h('div', 'swatches')
-        for (const c of PALETTE) {
-            const s = h('span', '', { style: { background: c } })
-            s.addEventListener('click', () => { hsv = hexToHsv(c); drawWheel(); for (const x of swatches.children) x.classList.toggle('on', x === s) })
-            swatches.appendChild(s)
+        let ready = false
+        function renderSwatches() {
+            if (pop.isConnected) ready = true
+            else if (ready) { palViews.delete(renderSwatches); return }
+            swatches.textContent = ''
+            palette.forEach((c, i) => {
+                const sp = h('span', (c === tool.color ? 'on ' : '') + (i === edit ? 'edit' : ''), { style: { background: c } })
+                sp.addEventListener('click', () => { edit = null; showEdit(); hsv = hexToHsv(c); drawWheel() })
+                sp.addEventListener('contextmenu', (e) => {                 // right-click: change THIS colour with the wheel (again: stop)
+                    e.preventDefault()
+                    edit = edit === i ? null : i
+                    if (edit !== null) hsv = hexToHsv(palette[i])
+                    showEdit(); drawWheel()
+                })
+                swatches.appendChild(sp)
+            })
+            if (pop.isConnected) requestAnimationFrame(() => growFor(pop))
         }
-        pop.append(h('div', 'wheelrow', {}, [wheel, val, h('div', '', {}, [now, hex])]), swatches)
+        function showEdit() { edBar.style.display = edit === null ? 'none' : 'flex'; if (edit !== null) edChip.style.background = palette[edit]; renderSwatches() }
+        palViews.add(renderSwatches)
+        hex.addEventListener('input', () => { const m = /^#?([0-9a-f]{6})$/i.exec(hex.value.trim()); if (m) { hsv = hexToHsv('#' + m[1].toLowerCase()); drawWheel() } })
+        hex.addEventListener('keydown', (e) => { if (e.key === 'Enter') hex.blur() })
+        hex.addEventListener('change', () => { if (edit === null && /^#?[0-9a-f]{6}$/i.test(hex.value.trim())) addToPalette(tool.color); hex.value = tool.color })
+        copyBtn.addEventListener('click', () => {
+            const done = () => { copyBtn.textContent = 'copied!'; setTimeout(() => { copyBtn.textContent = 'copy' }, 1200) }
+            const fallback = () => { hex.focus(); hex.select(); try { document.execCommand('copy'); done() } catch (e) {} }
+            if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(tool.color).then(done, fallback); else fallback()
+        })
+        pop.append(edBar, h('div', 'wheelrow', {}, [wheel, val, h('div', 'nowcol', {}, [now, hex, copyBtn])]), swatches)
         if (tool.mode === 'eraser') tool.mode = 'pen'
         drawWheel()
     }
@@ -800,7 +971,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     // ---- pen ----
     // the drawing is as big as the paper in the window (in little pixels); what is drawn stays where it is when the size changes
     function fitPaper() {
-        if (!paper || !ink) return
+        if (!paper || !ink || !paper.clientHeight) return          // (hidden: it measures 0, which would squash the drawing area to one line)
         // as many icons in a column as fit the window's height; the rest go into the next column
         if (toolsEl) {
             const room = toolsEl.parentElement.clientHeight - 12
@@ -1003,11 +1174,12 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         render()
     }
     // a new line of text under the ones already there (the first one next to the name tab)
-    function newLine() {
+    function newLine(underHeader) {
         const fontPx = 8 + tool.size * 1.5
         const used = texts.length
-        current = { x: used ? 4 : tabWidth + 3, y: Math.min(ph - 2, LINE * (used + 1) - 4), color: tool.color, size: tool.size, text: '' }
-        if (fontPx > LINE) current.y = Math.min(ph - 2, fontPx + used * (fontPx + 2))
+        const row = used + (underHeader ? 2 : 1)                                   // underHeader: start on the row below the name tab and the date
+        current = { x: used || underHeader ? 4 : tabWidth + 3, y: Math.min(ph - 2, LINE * row - 4), color: tool.color, size: tool.size, text: '' }
+        if (fontPx > LINE) current.y = Math.min(ph - 2, (underHeader ? 14 : 0) + fontPx + used * (fontPx + 2))
         texts.push(current)
     }
     function backspace() {
@@ -1038,7 +1210,9 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         walkChat = true
         focused = true
         if (composerSetMode) composerSetMode('text')
-        if (!current) newLine()
+        fitPaper()                                                  // the paper must have its real size before the first line is placed
+        if (!texts.some((t) => t.text)) { texts = []; current = null }   // an empty leftover line would push the new one to the wrong row
+        if (!current) newLine(true)
         caretOn = true
         render()
     }
@@ -1197,7 +1371,17 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
 
     function unlockCharacter() {
         try { localStorage.setItem(CHAR_ON_KEY, '1') } catch (e) {}
+        addWalkButton()
         addCharButton()
+    }
+    // after the glasshead cheat has been used once: a little bald figure between SEND and HOME that starts walking straight away
+    let sideEl = null, homeEl = null, walkBtn = null
+    function addWalkButton() {
+        if (!charUnlocked() || !sideEl || !homeEl || (walkBtn && walkBtn.isConnected)) return
+        walkBtn = h('button', 'big walkbtn', { type: 'button', title: 'walk around (first person)' })
+        walkBtn.appendChild(icon('walker'))
+        walkBtn.addEventListener('click', () => onWalk())
+        sideEl.insertBefore(walkBtn, homeEl)
     }
     function addCharButton() {
         if (!charUnlocked() || !nameBtn || !nameBtn.parentNode || charBtn && charBtn.isConnected) return
@@ -1235,7 +1419,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         }).classList.add('word')
         const syncTools = () => {
             pen.classList.toggle('on', charMode === 'pen'); eraser.classList.toggle('on', charMode === 'eraser'); fill.classList.toggle('on', charMode === 'fill')
-            fill.style.setProperty('--fill', tool.color); pickBtn.style.setProperty('--pick', tool.color); sw.style.background = tool.color
+            fill.style.setProperty('--fill', tool.color); pickBtn.style.setProperty('--pick', tool.color); sw.style.setProperty('--cur', tool.color)
             size.style.fontSize = Math.round(7 + charSize * 1.4) + 'px'   // the dot grows with the pen size
         }
         function setCharMode(m) { charMode = m; syncTools() }
@@ -1252,7 +1436,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
                 range.addEventListener('input', () => { charSize = +range.value; num.textContent = range.value; syncTools() })
                 pop.append(h('label', '', {}, [document.createTextNode('Pen size (little pixels)'), num]), range)
             }
-            win.appendChild(pop)
+            win.appendChild(pop); requestAnimationFrame(() => growFor(pop))
         }
         win.addEventListener('pointerdown', (e) => { const path = e.composedPath(); if (pop && !path.includes(pop) && !path.includes(colour) && !path.includes(size)) { pop.remove(); pop = null } })
         // front / back + the note on the back
@@ -1728,7 +1912,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     // hide / show every window (walking around with the glasshead cheat hides them)
     function setHidden(hidden) {
         layer.style.display = hidden ? 'none' : 'block'
-        if (!hidden) onResize()                                  // (the screen may have changed size while they were away)
+        if (!hidden) { onResize(); fitPaper(); Object.values(windows).forEach((w, i) => popIn(w, i * 45)) }                                  // (the screen may have changed size while they were away)
         mini.style.display = hidden && me ? 'block' : 'none'      // walking: the see-through live chat instead
         if (hidden) mini.scrollTop = mini.scrollHeight
         if (hidden) { focused = false; walkChat = false }
@@ -1739,5 +1923,5 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
 
     connect()          // the server says hello with your saved name (if any), or the name window comes up
     charReady.then(() => onCharacter(packCharacter()))
-    return { destroy, setHidden, sendPos, unlockCharacter, startTyping, openAdmin }
+    return { destroy, setHidden, sendPos, unlockCharacter, startTyping, openAdmin, isTyping: () => !!focused }   // (the Message window is the one you last clicked: letters go into it)
 }
