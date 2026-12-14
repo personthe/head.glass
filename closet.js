@@ -259,8 +259,11 @@ function drawDoorSign() {
 window.addEventListener('resize', drawDoorSign);
 $roombox.on('load', drawDoorSign);
 
+let roomRect = null, roomRectAt = 0      // (the room's box is measured at most twice a second, not on every mouse move: measuring forces the page to lay itself out again)
 document.addEventListener('mousemove', (e) => {
-    const rect = $roombox[0].getBoundingClientRect();
+    const now = performance.now()
+    if (!roomRect || now - roomRectAt > 500) { roomRect = $roombox[0].getBoundingClientRect(); roomRectAt = now }
+    const rect = roomRect;
     if (!rect.width) return;
     const D = SHOP_DOORWAY;
     const x = (e.clientX - rect.left) / rect.width * D.width;
@@ -575,19 +578,7 @@ const STOREMAN_TALK = {
 
 
 
-let lastTimestamp = 0;
-
-function tick(timestamp) {
-    let deltaTime = timestamp - lastTimestamp; // calculate the difference in time since the last frame
-    lastTimestamp = timestamp; // update the lastTimestamp
-
-    // Animation logic...
-    // You can use deltaTime here
-
-    requestAnimationFrame(tick);
-}
-
-requestAnimationFrame(tick);
+// (an empty 60-times-a-second animation loop was here: it did nothing, so it is gone)
 
 
 

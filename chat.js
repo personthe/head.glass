@@ -19,9 +19,18 @@ const DRAW_W = 230, DRAW_H = 80, LINE = 16                  // smallest message 
 const MAX_DRAW = 700                                         // the server takes drawings up to 700 x 700 little pixels
 const SAVED_KEY = 'gh-chat-saved', MAX_SAVED = 40
 const AUTOSCROLL_KEY = 'gh-chat-autoscroll'
-let autoScroll = true, autoResize = true, fitFeed = null
+let autoScroll = true, autoResize = false, fitFeed = null
+// The date sits right after the name tab. The tab's width is only known once the message is on screen (and changes with the zoom or a window that was hidden),
+// so it is watched and the date follows it: measured too early (a window not shown yet) it used to end up on top of the name.
+const whenOf = new WeakMap()
+const whenWatch = window.ResizeObserver ? new ResizeObserver((entries) => { for (const e of entries) { const w = whenOf.get(e.target); if (w && e.target.offsetWidth) { w.style.left = e.target.offsetWidth + 2 + 'px'; w.style.right = 'auto' } } }) : null
+function placeWhen(tab, when) {
+    whenOf.set(tab, when)
+    if (whenWatch) whenWatch.observe(tab)
+    else requestAnimationFrame(() => { when.style.left = tab.offsetWidth + 2 + 'px'; when.style.right = 'auto' })
+}
 const AUTORESIZE_KEY = 'gh-chat-autoresize'
-try { autoResize = localStorage.getItem(AUTORESIZE_KEY) !== '0' } catch (e) {}      // on unless you turned it off
+try { autoResize = localStorage.getItem(AUTORESIZE_KEY) === '1' } catch (e) {}      // off unless you turned it on
 try { autoScroll = localStorage.getItem(AUTOSCROLL_KEY) !== '0' } catch (e) {}      // on unless you turned it off
 const MAX_NAME = 20, MAX_TEXT = 200
 const COLORS = ['#f08a00', '#e0405a', '#2fa84f', '#3a6fd8', '#9a4fd0', '#10a3a3', '#b8703a', '#d04fa0']   // one per person
@@ -790,7 +799,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         if (m.admin) box.classList.add('admmsg')
         const when = h('span', 'when', { text: timeText(m.at), title: new Date(m.at || Date.now()).toString() })
         box.append(tab, when)
-        requestAnimationFrame(() => { when.style.left = tab.offsetWidth + 2 + 'px'; when.style.right = 'auto' })   // right after the name (a wide drawing could hide it on the right)
+        placeWhen(tab, when)          // right after the name (a wide drawing could hide it on the right)
         if (m.img && SAFE_DRAWING.test(m.img)) {
             const img = h('img', 'draw', { alt: m.text || 'drawing' })
             img.addEventListener('load', () => {
@@ -866,10 +875,10 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     }
     // The colour picker. The browser's own eyedropper films the whole screen (it was slow, and froze other programs), so this one
     // reads the pixel itself: from a drawing / picture in a window, or from the 3D world on the very next frame (no screen capture).
-    function pickColour(done) { clickPick(done) }
+    function pickColour(done, T = tool) { clickPick(done, T) }
     // Press and HOLD (after clicking the picker button): a close-up pixel grid pops up next to the pointer; let go to take the middle pixel.
     const LOUPE_N = 9, LOUPE_CELL = 14
-    function clickPick(done) {
+    function clickPick(done, T = tool) {
         const css = '*{cursor:crosshair!important}'
         const st1 = document.createElement('style'); st1.textContent = css; document.head.appendChild(st1)
         const st2 = document.createElement('style'); st2.textContent = css; shadow.appendChild(st2)
@@ -882,7 +891,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             for (const [t, f, c] of LISTEN) window.removeEventListener(t, f, c)
             st1.remove(); st2.remove(); if (loupe) loupe.remove()
             setTimeout(() => { for (const t of SWALLOW) window.removeEventListener(t, swallow, true) }, 60)   // (the click that picked must not also press something)
-            if (colour) { tool.color = colour; addToPalette(colour); done() }
+            if (colour) { T.color = colour; addToPalette(colour); done() }
         }
         function showLoupe() {
             loupe = h('div', 'loupe'); grid = h('canvas', '', { width: SIZE, height: SIZE })
@@ -985,7 +994,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     let ink = null, inkCtx = null, words = null, wordsCtx = null, paper = null
     let texts = []           // [{ x, y, color, size, text }] written with the text tool
     let current = null       // the text being typed right now
-    let undo = []
+    let undo = [], redo = []
     let caretOn = true, caretTimer = null
     let focused = false      // keys go to the message only after you click in this window
     let tabWidth = 40
@@ -1037,6 +1046,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         const swatch = h('span', 'sw'); colorBtn.appendChild(swatch)
         const pickBtn = tb('', 'colour picker: take the colour of anything on the screen (the windows or the 3D world)', () => pickColour(sync)); pickBtn.appendChild(icon('picker'))
         tools.appendChild(h('div', 'sep'))
+        { const u = tb('\u21B6', 'undo (Ctrl+Z)', doUndo); u.style.fontSize = '17px'; const r = tb('\u21B7', 'redo (Ctrl+Y)', doRedo); r.style.fontSize = '17px' }
         tb('clear', 'clear the message', clearAll).classList.add('word')
         tb('', 'save this drawing (add it to your saved drawings)', saveDrawing).appendChild(icon('save'))
         tb('', 'open your saved drawings', toggleSavedWindow).appendChild(icon('load'))
@@ -1111,8 +1121,8 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     }
 
     // ---- colour wheel: hue around, strength from the middle out, brightness on the bar ----
-    function buildColorPicker(pop, sync) {
-        let hsv = hexToHsv(tool.color)
+    function buildColorPicker(pop, sync, T = tool) {
+        let hsv = hexToHsv(T.color)
         const SZ = 140
         const wheel = h('canvas', 'wheel', { width: SZ, height: SZ })
         const val = h('canvas', 'val', { width: 18, height: SZ })
@@ -1143,12 +1153,12 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             vg.fillStyle = '#fff'; vg.strokeStyle = '#000'; vg.lineWidth = 1
             const vy = (1 - hsv.v) * (SZ - 4) + 2
             vg.fillRect(0, vy - 2, 18, 4); vg.strokeRect(0.5, vy - 2.5, 17, 5)
-            tool.color = hsvToHex(hsv.h, hsv.s, hsv.v)
-            now.style.background = tool.color
-            if (shadow.activeElement !== hex) hex.value = tool.color
-            if (edit !== null) { palette[edit] = tool.color; savePalette(); edChip.style.background = tool.color }
+            T.color = hsvToHex(hsv.h, hsv.s, hsv.v)
+            now.style.background = T.color
+            if (shadow.activeElement !== hex) hex.value = T.color
+            if (edit !== null) { palette[edit] = T.color; savePalette(); edChip.style.background = T.color }
             renderSwatches()
-            if (current) { current.color = tool.color; render() }
+            if (T === tool && current) { current.color = T.color; render() }
             sync()
         }
         const dragOn = (el, fn, end) => {
@@ -1163,8 +1173,8 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             hsv.h = ((Math.atan2(y, x) / (Math.PI * 2)) + 1) % 1; hsv.s = Math.min(1, Math.hypot(x, y))
             if (hsv.v < 0.15) hsv.v = 1          // picking a colour while the brightness is at black: show the colour
             drawWheel()
-        }, () => { if (edit === null) addToPalette(tool.color) })
-        dragOn(val, (e) => { const r = val.getBoundingClientRect(); hsv.v = Math.min(1, Math.max(0, 1 - (e.clientY - r.top) / r.height)); drawWheel() }, () => { if (edit === null) addToPalette(tool.color) })
+        }, () => { if (edit === null) addToPalette(T.color) })
+        dragOn(val, (e) => { const r = val.getBoundingClientRect(); hsv.v = Math.min(1, Math.max(0, 1 - (e.clientY - r.top) / r.height)); drawWheel() }, () => { if (edit === null) addToPalette(T.color) })
         const swatches = h('div', 'swatches')
         let ready = false
         function renderSwatches() {
@@ -1172,7 +1182,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             else if (ready) { palViews.delete(renderSwatches); return }
             swatches.textContent = ''
             palette.forEach((c, i) => {
-                const sp = h('span', (c === tool.color ? 'on ' : '') + (i === edit ? 'edit' : ''), { style: { background: c } })
+                const sp = h('span', (c === T.color ? 'on ' : '') + (i === edit ? 'edit' : ''), { style: { background: c } })
                 sp.addEventListener('click', () => { edit = null; showEdit(); hsv = hexToHsv(c); drawWheel() })
                 sp.addEventListener('contextmenu', (e) => {                 // right-click: change THIS colour with the wheel (again: stop)
                     e.preventDefault()
@@ -1188,14 +1198,14 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         palViews.add(renderSwatches)
         hex.addEventListener('input', () => { const m = /^#?([0-9a-f]{6})$/i.exec(hex.value.trim()); if (m) { hsv = hexToHsv('#' + m[1].toLowerCase()); drawWheel() } })
         hex.addEventListener('keydown', (e) => { if (e.key === 'Enter') hex.blur() })
-        hex.addEventListener('change', () => { if (edit === null && /^#?[0-9a-f]{6}$/i.test(hex.value.trim())) addToPalette(tool.color); hex.value = tool.color })
+        hex.addEventListener('change', () => { if (edit === null && /^#?[0-9a-f]{6}$/i.test(hex.value.trim())) addToPalette(T.color); hex.value = T.color })
         copyBtn.addEventListener('click', () => {
             const done = () => { copyBtn.textContent = 'copied!'; setTimeout(() => { copyBtn.textContent = 'copy' }, 1200) }
             const fallback = () => { hex.focus(); hex.select(); try { document.execCommand('copy'); done() } catch (e) {} }
-            if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(tool.color).then(done, fallback); else fallback()
+            if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(T.color).then(done, fallback); else fallback()
         })
         pop.append(edBar, h('div', 'wheelrow', {}, [wheel, val, h('div', 'nowcol', {}, [now, hex, copyBtn])]), swatches)
-        if (tool.mode === 'eraser') tool.mode = 'pen'
+        if (T.mode === 'eraser') T.mode = 'pen'
         drawWheel()
     }
 
@@ -1217,7 +1227,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             pw = w; ph = hh
             for (const c of [ink, words]) { c.width = pw; c.height = ph }
             inkCtx.drawImage(keep, 0, 0)
-            undo = []
+            undo = []; redo = []
             render()
         }
         for (const c of [ink, words]) { c.style.width = pw * k + 'px'; c.style.height = ph * k + 'px' }
@@ -1248,7 +1258,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     }
     const fontFor = (size) => Math.round(8 + size * 1.5) + 'px "Trebuchet MS", Verdana, Arial, sans-serif'
 
-    function saveUndo() { undo.push({ ink: inkCtx.getImageData(0, 0, pw, ph), texts: JSON.parse(JSON.stringify(texts)) }); if (undo.length > 30) undo.shift() }
+    function saveUndo() { redo = []; undo.push({ ink: inkCtx.getImageData(0, 0, pw, ph), texts: JSON.parse(JSON.stringify(texts)) }); if (undo.length > 30) undo.shift() }
     // which piece of typed text is under p (the last one drawn wins), or null
     function textAt(p) {
         for (let i = texts.length - 1; i >= 0; i--) {
@@ -1440,6 +1450,13 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     function render() { if (wordsCtx) { wordsCtx.clearRect(0, 0, pw, ph); paintTexts(wordsCtx, true) } }
     function doUndo() {
         const u = undo.pop(); if (!u) return
+        redo.push({ ink: inkCtx.getImageData(0, 0, pw, ph), texts: JSON.parse(JSON.stringify(texts)) })
+        inkCtx.globalCompositeOperation = 'source-over'; inkCtx.putImageData(u.ink, 0, 0)
+        texts = u.texts; current = null; render()
+    }
+    function doRedo() {
+        const u = redo.pop(); if (!u) return
+        undo.push({ ink: inkCtx.getImageData(0, 0, pw, ph), texts: JSON.parse(JSON.stringify(texts)) })
         inkCtx.globalCompositeOperation = 'source-over'; inkCtx.putImageData(u.ink, 0, 0)
         texts = u.texts; current = null; render()
     }
@@ -1506,7 +1523,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         const b = bake()
         if (!b) return
         send({ t: 'say', text: b.text.slice(0, MAX_TEXT), img: b.url })
-        undo = []; texts = []; current = null
+        undo = []; redo = []; texts = []; current = null
         inkCtx.clearRect(0, 0, pw, ph)
         render()
     }
@@ -1650,8 +1667,8 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     // mirrorBack: the back is the front turned round, kept up to date as you draw the front (the toggle top right).
     // Drawing on the back yourself turns it off. backEdited is only kept so older saves / files still load.
     let mirrorBack = true, mirrorTog = null, hairMirTog = null, charPeek = null, accRefresh = null, accSel = 0
-    let backEdited = {}, charSide = 'front', charZoom = 4, charUndo = [], charFocused = false, charBtn = null
-    const charUnlocked = () => { try { return localStorage.getItem(CHAR_ON_KEY) === '1' } catch (e) { return false } }
+    let backEdited = {}, charSide = 'front', charZoom = 4, charFocused = '', charBtn = null
+    const charUnlocked = () => true          // (the walking and Character buttons are always there: the cheat word is not needed any more)
     const drawUrl = (canvas, url) => new Promise((resolve) => {
         const g = canvas.getContext('2d'); g.clearRect(0, 0, canvas.width, canvas.height)
         if (!url || !SAFE_DRAWING.test(url)) return resolve()
@@ -1777,7 +1794,8 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         const fill = tb('', 'fill', () => setCharMode('fill')); fill.appendChild(icon('fill'))
         const size = tb('\u25CF', 'pen size', () => charPop('size'))
         const colour = tb('', 'colour', () => charPop('color')); const sw = h('span', 'sw'); colour.appendChild(sw)
-        const pickBtn = tb('', 'colour picker: take the colour of anything on the screen (the windows or the 3D world)', () => pickColour(syncTools)); pickBtn.appendChild(icon('picker'))
+        const pickBtn = tb('', 'colour picker: take the colour of anything on the screen (the windows or the 3D world)', () => pickColour(syncTools, toolChar)); pickBtn.appendChild(icon('picker'))
+        { const u = tb('\u21B6', 'undo (Ctrl+Z)', () => stepChar(charHist.undo, charHist.redo)); u.style.fontSize = '17px'; const r = tb('\u21B7', 'redo (Ctrl+Y)', () => stepChar(charHist.redo, charHist.undo)); r.style.fontSize = '17px' }
         tb('clear', 'clear every part on this side (Ctrl+Z brings it back)', () => {
             pushCharUndoAll()
             for (const p of PARTS) { const c = charCanvas[charSide][p]; c.getContext('2d').clearRect(0, 0, c.width, c.height); if (charSide === 'front' && mirrorBack) mirrorPart(p) }
@@ -1785,24 +1803,24 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             refreshCharWindow()
         }).classList.add('word')
         const syncTools = () => {
-            pen.classList.toggle('on', charMode === 'pen'); eraser.classList.toggle('on', charMode === 'eraser'); fill.classList.toggle('on', charMode === 'fill')
-            fill.style.setProperty('--fill', tool.color); pickBtn.style.setProperty('--pick', tool.color); sw.style.setProperty('--cur', tool.color)
-            size.style.fontSize = Math.round(7 + charSize * 1.4) + 'px'   // the dot grows with the pen size
+            pen.classList.toggle('on', toolChar.mode === 'pen'); eraser.classList.toggle('on', toolChar.mode === 'eraser'); fill.classList.toggle('on', toolChar.mode === 'fill')
+            fill.style.setProperty('--fill', toolChar.color); pickBtn.style.setProperty('--pick', toolChar.color); sw.style.setProperty('--cur', toolChar.color)
+            size.style.fontSize = Math.round(7 + toolChar.size * 1.4) + 'px'   // the dot grows with the pen size
         }
-        function setCharMode(m) { charMode = m; syncTools() }
-        penBus.addEventListener('char', () => { if (win.isConnected) syncTools() })
+        function setCharMode(m) { toolChar.mode = m; syncTools() }
+        penBus.addEventListener(toolChar.evt, () => { if (win.isConnected) syncTools() })
         let pop = null
         function charPop(kind) {
             const same = pop && pop.dataset.kind === kind
             if (pop) { pop.remove(); pop = null }
             if (same) return
             pop = h('div', 'pop'); pop.dataset.kind = kind
-            if (kind === 'color') buildColorPicker(pop, syncTools)
+            if (kind === 'color') buildColorPicker(pop, syncTools, toolChar)
             else {
-                const range = h('input', '', { type: 'range', min: '1', max: '12', value: String(Math.min(12, charSize)) })
-                const num = h('span', 'sizenum', { text: String(charSize) })
-                range.addEventListener('input', () => { charSize = +range.value; num.textContent = range.value; syncTools() })
-                penBus.addEventListener('char', () => { if (range.isConnected) { range.value = String(Math.min(12, charSize)); num.textContent = String(charSize) } })
+                const range = h('input', '', { type: 'range', min: '1', max: '12', value: String(Math.min(12, toolChar.size)) })
+                const num = h('span', 'sizenum', { text: String(toolChar.size) })
+                range.addEventListener('input', () => { toolChar.size = +range.value; num.textContent = range.value; syncTools() })
+                penBus.addEventListener(toolChar.evt, () => { if (range.isConnected) { range.value = String(Math.min(12, toolChar.size)); num.textContent = String(toolChar.size) } })
                 pop.append(h('label', '', {}, [document.createTextNode('Pen size (little pixels)'), num]), range)
             }
             win.appendChild(pop); requestAnimationFrame(() => growFor(pop))
@@ -1866,7 +1884,11 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         syncTools()
         charReady.then(() => { buildStage(); layoutChar() })
     }
-    let charMode = 'pen', charSize = 1
+    // every drawing window has its own pen, eraser, fill, colour and size: choosing something in one never changes another
+    const mkTool = (evt) => ({ mode: 'pen', color: '#000000', size: 1, evt })
+    const toolChar = mkTool('char-body'), toolHair = mkTool('char-hair'), toolAcc = mkTool('char-acc')
+    // ---- undo / redo: one history for each window (the body, the hair, the accessories, and the message has its own) ----
+    const charHist = { undo: [], redo: [] }, hairHist = { undo: [], redo: [] }, accHist = { undo: [], redo: [] }
     // every part's box, with the part's picture (the head also shows the hair over it)
     let charBoxes = {}, hairHandles = {}
     // each drawing box can be zoomed with the mouse wheel (up to CHAR_ZOOM_MAX times) for fine details; right / middle drag moves the picture
@@ -1957,16 +1979,17 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             { resize: [330, 400], onResize: () => refreshHairWindow(), onClose: () => closeWindow('hair') })
         const tools = h('div', 'tools chartools')
         const tb = (label, title, fn) => { const b = h('button', 'tool', { type: 'button', title, text: label }); b.addEventListener('click', fn); tools.appendChild(b); return b }
-        const pen = tb('', 'pen', () => { charMode = 'pen'; syncTools() }); pen.appendChild(icon('pen'))
-        const eraser = tb('', 'eraser', () => { charMode = 'eraser'; syncTools() }); eraser.appendChild(icon('eraser'))
-        const fill = tb('', 'fill', () => { charMode = 'fill'; syncTools() }); fill.appendChild(icon('fill'))
+        const pen = tb('', 'pen', () => { toolHair.mode = 'pen'; syncTools() }); pen.appendChild(icon('pen'))
+        const eraser = tb('', 'eraser', () => { toolHair.mode = 'eraser'; syncTools() }); eraser.appendChild(icon('eraser'))
+        const fill = tb('', 'fill', () => { toolHair.mode = 'fill'; syncTools() }); fill.appendChild(icon('fill'))
         const size = tb('\u25CF', 'pen size', () => hairPop('size'))
         const colour = tb('', 'colour', () => hairPop('color')); const sw = h('span', 'sw'); colour.appendChild(sw)
-        const pickBtn = tb('', 'colour picker: take the colour of anything on the screen (the windows or the 3D world)', () => pickColour(syncTools)); pickBtn.appendChild(icon('picker'))
+        const pickBtn = tb('', 'colour picker: take the colour of anything on the screen (the windows or the 3D world)', () => pickColour(syncTools, toolHair)); pickBtn.appendChild(icon('picker'))
+        { const u = tb('\u21B6', 'undo (Ctrl+Z)', () => stepChar(hairHist.undo, hairHist.redo)); u.style.fontSize = '17px'; const r = tb('\u21B7', 'redo (Ctrl+Y)', () => stepChar(hairHist.redo, hairHist.undo)); r.style.fontSize = '17px' }
         const syncTools = () => {
-            pen.classList.toggle('on', charMode === 'pen'); eraser.classList.toggle('on', charMode === 'eraser'); fill.classList.toggle('on', charMode === 'fill')
-            fill.style.setProperty('--fill', tool.color); pickBtn.style.setProperty('--pick', tool.color); sw.style.setProperty('--cur', tool.color)
-            size.style.fontSize = Math.round(7 + charSize * 1.4) + 'px'
+            pen.classList.toggle('on', toolHair.mode === 'pen'); eraser.classList.toggle('on', toolHair.mode === 'eraser'); fill.classList.toggle('on', toolHair.mode === 'fill')
+            fill.style.setProperty('--fill', toolHair.color); pickBtn.style.setProperty('--pick', toolHair.color); sw.style.setProperty('--cur', toolHair.color)
+            size.style.fontSize = Math.round(7 + toolHair.size * 1.4) + 'px'
         }
         let pop = null
         function hairPop(kind) {
@@ -1974,16 +1997,16 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             if (pop) { pop.remove(); pop = null }
             if (same) return
             pop = h('div', 'pop'); pop.dataset.kind = kind
-            if (kind === 'color') buildColorPicker(pop, syncTools)
+            if (kind === 'color') buildColorPicker(pop, syncTools, toolHair)
             else {
-                const range = h('input', '', { type: 'range', min: '1', max: '12', value: String(Math.min(12, charSize)) }), num = h('span', 'sizenum', { text: String(charSize) })
-                range.addEventListener('input', () => { charSize = +range.value; num.textContent = range.value; syncTools(); penBus.dispatchEvent(new Event('char')) })
+                const range = h('input', '', { type: 'range', min: '1', max: '12', value: String(Math.min(12, toolHair.size)) }), num = h('span', 'sizenum', { text: String(toolHair.size) })
+                range.addEventListener('input', () => { toolHair.size = +range.value; num.textContent = range.value; syncTools(); penBus.dispatchEvent(new Event(toolHair.evt)) })
                 pop.append(h('label', '', {}, [document.createTextNode('Pen size (little pixels)'), num]), range)
             }
             win.appendChild(pop); requestAnimationFrame(() => growFor(pop))
         }
         win.addEventListener('pointerdown', (e) => { const path = e.composedPath(); if (pop && !path.includes(pop) && !path.includes(colour) && !path.includes(size)) { pop.remove(); pop = null } })
-        penBus.addEventListener('char', () => { if (win.isConnected) syncTools() })
+        penBus.addEventListener(toolHair.evt, () => { if (win.isConnected) syncTools() })
         // front / back, head ghost, copy back, mirror
         const front = h('button', 'tab2', { type: 'button', text: 'Front' }), back = h('button', 'tab2', { type: 'button', text: 'Back' })
         front.addEventListener('click', () => { charSide = 'front'; refreshCharWindow() }); back.addEventListener('click', () => { charSide = 'back'; refreshCharWindow() })
@@ -2021,7 +2044,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
                     const data = JSON.parse(await f.text())
                     if (!data || data.kind !== 'glasshead-hair') throw new Error('not hair')
                     for (const side of ['front', 'back']) { const u = data[side] && data[side].hair; if (u && !SAFE_DRAWING.test(u)) throw new Error('bad picture') }
-                    pushCharUndo('front', 'hair'); pushCharUndo('back', 'hair')
+                    pushCharUndoPart('hair')
                     await loadHair(data)
                     note('Loaded! Press Save in the Character window to use it.', true)
                 } catch (e) { note('That is not a hair file.') }
@@ -2143,7 +2166,14 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         Object.assign(entry.gc.style, { left: cx - 5 + 'px', top: cy - 5 + 'px' })                                           // the head's centre
         for (const el of [entry.gv, entry.gh, entry.gn, entry.gc]) if (el.parentNode !== box) box.appendChild(el)
     }
+    // drawing on a picture asks for a refresh on every mouse move; they are put together into one per frame
+    let refreshQueued = false
     function refreshCharWindow() {
+        if (refreshQueued) return
+        refreshQueued = true
+        requestAnimationFrame(() => { refreshQueued = false; refreshCharWindowNow() })
+    }
+    function refreshCharWindowNow() {
         if (!charStage || !charSideBtns || !windows.character) { refreshHairWindow(); if (accRefresh) accRefresh(); return }
         drawPeek()
         charSideBtns.front.classList.toggle('on', charSide === 'front'); charSideBtns.back.classList.toggle('on', charSide === 'back')
@@ -2198,18 +2228,45 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         set(hairHandles.top, x - 2, y - th - g - 2, w + 2, th)
         set(hairHandles.bottom, x - 2, y + hh + g - 2, w + 2, th)
     }
-    function pushCharUndo(side, p) { charUndo.push({ side, p, data: charCanvas[side][p].getContext('2d').getImageData(0, 0, charCanvas[side][p].width, charCanvas[side][p].height), hb: hairKey(), edited: !!backEdited[p] }); if (charUndo.length > 400) charUndo.shift() }
-    function pushCharUndoAll() { for (const side of ['front', 'back']) for (const p of PARTS) pushCharUndo(side, p); charUndo.push({ group: PARTS.length * 2 }) }
-    function doCharUndo() {
-        let u = charUndo.pop()
+    const histOf = (p) => (p === 'hair' ? hairHist : charHist)
+    const charSnap = (side, p) => { const c = charCanvas[side][p]; return { side, p, data: c.getContext('2d').getImageData(0, 0, c.width, c.height), hb: hairKey(), edited: !!backEdited[p] } }
+    function pushHist(H, entry) { H.undo.push(entry); H.redo.length = 0; if (H.undo.length > 300) H.undo.shift() }
+    function pushCharUndo(side, p) { pushHist(histOf(p), charSnap(side, p)) }
+    function pushCharUndoPart(p) { const H = histOf(p); pushHist(H, charSnap('front', p)); H.undo.push(charSnap('back', p)); H.undo.push({ group: 2 }) }       // (a stroke on the front also changes the mirrored back)
+    function pushCharUndoAll() {                       // everything: the body parts go in the Character window's history, the hair in the Hair window's
+        for (const side of ['front', 'back']) for (const p of PARTS) if (p !== 'hair') pushHist(charHist, charSnap(side, p))
+        charHist.undo.push({ group: (PARTS.length - 1) * 2 })
+        for (const side of ['front', 'back']) pushHist(hairHist, charSnap(side, 'hair'))
+        hairHist.undo.push({ group: 2 })
+    }
+    // takes the newest step off `from`, puts the picture back as it was and keeps what it looked like in `to` (so undo and redo are the same thing the other way round)
+    function stepChar(from, to) {
+        let u = from.pop()
         if (!u) return
-        let n = 1
-        if (u.group) { n = u.group; u = charUndo.pop() }
+        let n = 1, group = false
+        if (u.group) { n = u.group; group = true; u = from.pop() }
+        const inv = []
         for (let i = 0; i < n && u; i++) {
-            if (!(u.p === 'hair' && u.hb !== hairKey())) charCanvas[u.side][u.p].getContext('2d').putImageData(u.data, 0, 0)     // (hair from before the box was resized is skipped)
+            if (!(u.p === 'hair' && u.hb !== hairKey())) {      // (hair from before the box was resized is skipped)
+                inv.push(charSnap(u.side, u.p))
+                charCanvas[u.side][u.p].getContext('2d').putImageData(u.data, 0, 0)
+            }
             backEdited[u.p] = u.edited
-            if (i < n - 1) u = charUndo.pop()
+            if (i < n - 1) u = from.pop()
         }
+        for (const e of inv) to.push(e)
+        if (group && inv.length) to.push({ group: inv.length })
+        refreshCharWindow()
+    }
+    // accessories: a step remembers the whole slot (front, back and where / how it is pinned)
+    const accSnap = (i) => ({ i, front: accCanvas[i].getContext('2d').getImageData(0, 0, ACC_W, ACC_H), back: accBack[i].getContext('2d').getImageData(0, 0, ACC_W, ACC_H), def: { ...accDef[i] } })
+    function accPushUndo(i) { pushHist(accHist, accSnap(i)) }
+    function accStep(from, to) {
+        const u = from.pop()
+        if (!u) return
+        to.push(accSnap(u.i))
+        accCanvas[u.i].getContext('2d').putImageData(u.front, 0, 0); accBack[u.i].getContext('2d').putImageData(u.back, 0, 0)
+        accDef[u.i] = { ...u.def }
         refreshCharWindow()
     }
     // ---- the Accessories window: pick a slot, draw it (front and back, zoomable), then hold the anchor button and drag it over the body ----
@@ -2223,16 +2280,17 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         // tools (same pen, colour and size as the Character window)
         const tools = h('div', 'tools chartools')
         const tb = (label, title, fn) => { const b = h('button', 'tool', { type: 'button', title, text: label }); b.addEventListener('click', fn); tools.appendChild(b); return b }
-        const pen = tb('', 'pen', () => { charMode = 'pen'; syncTools() }); pen.appendChild(icon('pen'))
-        const eraser = tb('', 'eraser', () => { charMode = 'eraser'; syncTools() }); eraser.appendChild(icon('eraser'))
-        const fill = tb('', 'fill', () => { charMode = 'fill'; syncTools() }); fill.appendChild(icon('fill'))
+        const pen = tb('', 'pen', () => { toolAcc.mode = 'pen'; syncTools() }); pen.appendChild(icon('pen'))
+        const eraser = tb('', 'eraser', () => { toolAcc.mode = 'eraser'; syncTools() }); eraser.appendChild(icon('eraser'))
+        const fill = tb('', 'fill', () => { toolAcc.mode = 'fill'; syncTools() }); fill.appendChild(icon('fill'))
         const size = tb('●', 'pen size', () => accPop('size'))
         const colour = tb('', 'colour', () => accPop('color')); const sw = h('span', 'sw'); colour.appendChild(sw)
-        const pickBtn = tb('', 'colour picker: take the colour of anything on the screen (the windows or the 3D world)', () => pickColour(syncTools)); pickBtn.appendChild(icon('picker'))
+        const pickBtn = tb('', 'colour picker: take the colour of anything on the screen (the windows or the 3D world)', () => pickColour(syncTools, toolAcc)); pickBtn.appendChild(icon('picker'))
+        { const u = tb('\u21B6', 'undo (Ctrl+Z)', () => accStep(accHist.undo, accHist.redo)); u.style.fontSize = '17px'; const r = tb('\u21B7', 'redo (Ctrl+Y)', () => accStep(accHist.redo, accHist.undo)); r.style.fontSize = '17px' }
         const syncTools = () => {
-            pen.classList.toggle('on', charMode === 'pen'); eraser.classList.toggle('on', charMode === 'eraser'); fill.classList.toggle('on', charMode === 'fill')
-            fill.style.setProperty('--fill', tool.color); pickBtn.style.setProperty('--pick', tool.color); sw.style.setProperty('--cur', tool.color)
-            size.style.fontSize = Math.round(7 + charSize * 1.4) + 'px'
+            pen.classList.toggle('on', toolAcc.mode === 'pen'); eraser.classList.toggle('on', toolAcc.mode === 'eraser'); fill.classList.toggle('on', toolAcc.mode === 'fill')
+            fill.style.setProperty('--fill', toolAcc.color); pickBtn.style.setProperty('--pick', toolAcc.color); sw.style.setProperty('--cur', toolAcc.color)
+            size.style.fontSize = Math.round(7 + toolAcc.size * 1.4) + 'px'
         }
         let pop = null
         function accPop(kind) {
@@ -2240,16 +2298,16 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             if (pop) { pop.remove(); pop = null }
             if (same) return
             pop = h('div', 'pop'); pop.dataset.kind = kind
-            if (kind === 'color') buildColorPicker(pop, syncTools)
+            if (kind === 'color') buildColorPicker(pop, syncTools, toolAcc)
             else {
-                const range = h('input', '', { type: 'range', min: '1', max: '12', value: String(Math.min(12, charSize)) }), num = h('span', 'sizenum', { text: String(charSize) })
-                range.addEventListener('input', () => { charSize = +range.value; num.textContent = range.value; syncTools(); penBus.dispatchEvent(new Event('char')) })
+                const range = h('input', '', { type: 'range', min: '1', max: '12', value: String(Math.min(12, toolAcc.size)) }), num = h('span', 'sizenum', { text: String(toolAcc.size) })
+                range.addEventListener('input', () => { toolAcc.size = +range.value; num.textContent = range.value; syncTools(); penBus.dispatchEvent(new Event(toolAcc.evt)) })
                 pop.append(h('label', '', {}, [document.createTextNode('Pen size (little pixels)'), num]), range)
             }
             win.appendChild(pop); requestAnimationFrame(() => growFor(pop))
         }
         win.addEventListener('pointerdown', (e) => { const path = e.composedPath(); if (pop && !path.includes(pop) && !path.includes(colour) && !path.includes(size)) { pop.remove(); pop = null } })
-        penBus.addEventListener('char', () => { if (win.isConnected) syncTools() })
+        penBus.addEventListener(toolAcc.evt, () => { if (win.isConnected) syncTools() })
 
         // slot, front / back, mirror
         const sel = h('select'); for (let i = 0; i < ACC_N; i++) sel.appendChild(h('option', '', { value: String(i), text: 'Accessory ' + (i + 1) }))
@@ -2263,7 +2321,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         const lab = h('label', 'accrow'); lab.append(behind, document.createTextNode(' also seen from behind'))
         const overBox = h('input', '', { type: 'checkbox' })
         const labOver = h('label', 'accrow', { title: 'on: an accessory on the head or body is drawn over the hair. off: the hair covers it' }); labOver.append(overBox, document.createTextNode(' over the hair'))
-        overBox.addEventListener('change', () => { accDef[accSel].over = overBox.checked; refreshCharWindow() })
+        overBox.addEventListener('change', () => { accPushUndo(accSel); accDef[accSel].over = overBox.checked; refreshCharWindow() })
         // the drawing area: wheel zooms for precision, right / middle drag moves the picture
         const view = h('div', 'accview'), draw = h('canvas', 'accdraw', { width: ACC_W, height: ACC_H }), dg = draw.getContext('2d')
         view.appendChild(draw)
@@ -2277,16 +2335,16 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         const badge = h('span', 'zoombadge'); view.appendChild(badge)
         // the pen ring over the drawing (pen and eraser), as in the other drawing boxes
         const ringAt = (e) => {
-            if (e.pointerType === 'touch' || charMode === 'fill' || pan) { hideRing(); return }
+            if (e.pointerType === 'touch' || toolAcc.mode === 'fill' || pan) { hideRing(); return }
             const r = draw.getBoundingClientRect()
-            showRing(e.clientX, e.clientY, charSize * r.width / ACC_W)
+            showRing(e.clientX, e.clientY, toolAcc.size * r.width / ACC_W)
         }
         view.addEventListener('pointermove', ringAt); view.addEventListener('pointerenter', ringAt); view.addEventListener('pointerleave', hideRing)
         view.addEventListener('wheel', (e) => {
             e.preventDefault(); e.stopPropagation()
             if (e.shiftKey) {                          // Shift + wheel: the pen size (plain wheel zooms)
                 const d = wheelAmount(e)
-                if (d) { charSize = Math.max(1, Math.min(12, charSize + (d < 0 ? 1 : -1))); penBus.dispatchEvent(new Event('char')); ringAt(e) }
+                if (d) { toolAcc.size = Math.max(1, Math.min(12, toolAcc.size + (d < 0 ? 1 : -1))); penBus.dispatchEvent(new Event(toolAcc.evt)); ringAt(e) }
                 return
             }
             const r = view.getBoundingClientRect(), cx = e.clientX - r.left, cy = e.clientY - r.top
@@ -2306,9 +2364,9 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         }
         accRefresh = () => { if (win.isConnected) paint() }
         sel.addEventListener('change', () => { accSel = +sel.value; paint() })
-        behind.addEventListener('change', () => { accDef[accSel].both = behind.checked; refreshCharWindow() })
-        mir.addEventListener('click', () => { accDef[accSel].mirror = !accDef[accSel].mirror; if (accDef[accSel].mirror) accMirrorFront(accSel); refreshCharWindow() })
-        copyBack.addEventListener('click', () => { accMirrorFront(accSel); refreshCharWindow() })
+        behind.addEventListener('change', () => { accPushUndo(accSel); accDef[accSel].both = behind.checked; refreshCharWindow() })
+        mir.addEventListener('click', () => { accPushUndo(accSel); accDef[accSel].mirror = !accDef[accSel].mirror; if (accDef[accSel].mirror) accMirrorFront(accSel); refreshCharWindow() })
+        copyBack.addEventListener('click', () => { accPushUndo(accSel); accMirrorFront(accSel); refreshCharWindow() })
         // drawing
         let down = false, last = null, pan = null
         const pt = (e) => { const r = draw.getBoundingClientRect(); return [Math.floor((e.clientX - r.left) * ACC_W / r.width), Math.floor((e.clientY - r.top) * ACC_H / r.height)] }
@@ -2318,16 +2376,17 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             if (e.button !== 0 && e.pointerType === 'mouse') return
             e.preventDefault(); view.setPointerCapture(e.pointerId)
             const c = picOf(), g = c.getContext('2d'), q = pt(e)
+            accPushUndo(accSel)
             if (accSide === 'back' && accDef[accSel].mirror) accDef[accSel].mirror = false         // drawing on the back makes it your own
-            if (charMode === 'fill') { floodFillOn(g, ACC_W, ACC_H, q[0], q[1], tool.color); changed(); return }
+            if (toolAcc.mode === 'fill') { floodFillOn(g, ACC_W, ACC_H, q[0], q[1], toolAcc.color); changed(); return }
             down = true; last = q
-            g.globalCompositeOperation = charMode === 'eraser' ? 'destination-out' : 'source-over'; g.fillStyle = tool.color
-            stamp(g, q[0], q[1], charSize); changed()
+            g.globalCompositeOperation = toolAcc.mode === 'eraser' ? 'destination-out' : 'source-over'; g.fillStyle = toolAcc.color
+            stamp(g, q[0], q[1], toolAcc.size); changed()
         })
         view.addEventListener('pointermove', (e) => {
             if (pan) { zoom.x = pan.vx + e.clientX - pan.x; zoom.y = pan.vy + e.clientY - pan.y; place(); return }
             if (!down) return
-            const g = picOf().getContext('2d'), q = pt(e); stampLine(g, last[0], last[1], q[0], q[1], charSize); last = q; changed()
+            const g = picOf().getContext('2d'), q = pt(e); stampLine(g, last[0], last[1], q[0], q[1], toolAcc.size); last = q; changed()
         })
         const up = () => { pan = null; if (!down) return; down = false; picOf().getContext('2d').globalCompositeOperation = 'source-over' }
         view.addEventListener('pointerup', up); view.addEventListener('pointercancel', up)
@@ -2335,8 +2394,8 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         // anchoring: hold the button, drag a projection over the body, scroll the wheel to make it bigger or smaller, let go over the part it belongs on
         const anchor = h('button', 'anchorbtn', { type: 'button', text: 'hold + drag onto body', title: 'press and hold, drag the projection over the part it belongs on (mouse wheel: bigger / smaller), let go' })
         const unpin = h('button', 'btn', { type: 'button', text: 'unpin' }), clear = h('button', 'btn', { type: 'button', text: 'clear' })
-        unpin.addEventListener('click', () => { accDef[accSel].part = null; refreshCharWindow() })
-        clear.addEventListener('click', () => { for (const c of [accCanvas[accSel], accBack[accSel]]) c.getContext('2d').clearRect(0, 0, ACC_W, ACC_H); refreshCharWindow() })
+        unpin.addEventListener('click', () => { accPushUndo(accSel); accDef[accSel].part = null; refreshCharWindow() })
+        clear.addEventListener('click', () => { accPushUndo(accSel); for (const c of [accCanvas[accSel], accBack[accSel]]) c.getContext('2d').clearRect(0, 0, ACC_W, ACC_H); refreshCharWindow() })
         anchor.addEventListener('pointerdown', (e) => {
             if (e.button !== 0 && e.pointerType === 'mouse') return
             e.preventDefault()
@@ -2378,6 +2437,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
                 ghost.remove()
                 if (target && charBoxes[target]) charBoxes[target].box.classList.remove('accdrop')
                 if (ok && target) {
+                    accPushUndo(i)
                     const en = charBoxes[target], r = en.box.getBoundingClientRect(), v = viewOf(target), K = charZoom * v.k
                     const u = (mx - r.left - 2 - v.x) / K, w = (my - r.top - 2 - v.y) / K          // where on the part's picture (as shown) the pointer is
                     const PW = PART_SIZES[target][0], PH = PART_SIZES[target][1], aw = ACC_W * scale, ah = ACC_H * scale
@@ -2413,6 +2473,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
                     const data = JSON.parse(await f.text())
                     if (!data || data.kind !== 'glasshead-accessory') throw new Error('not an accessory')
                     for (const u of [data.img, data.imgBack]) if (u && !SAFE_DRAWING.test(u)) throw new Error('bad picture')
+                    accPushUndo(accSel)
                     await loadAcc(accSel, data)
                     refreshCharWindow(); note('Loaded into accessory ' + (accSel + 1) + '. Save the character to keep it.', true)
                 } catch (e) { note('That is not an accessory file.') }
@@ -2428,6 +2489,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         syncTools(); place(); paint()
     }
     function wireCharBox(p, box) {
+        const T = () => (p === 'hair' ? toolHair : toolChar)
         let down = false, last = null
         const point = (e) => { const c = charCanvas[charSide][p], r = c.getBoundingClientRect(); return [Math.floor((e.clientX - r.left) * c.width / r.width), Math.floor((e.clientY - r.top) * c.height / r.height)] }
         const changed = () => {
@@ -2436,9 +2498,9 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         }
         // the pen ring over the drawing (pen and eraser)
         const ringAtChar = (e) => {
-            if (e.pointerType === 'touch' || charMode === 'fill') { hideRing(); return }
+            if (e.pointerType === 'touch' || T().mode === 'fill') { hideRing(); return }
             const c = charCanvas[charSide][p], r = c.getBoundingClientRect()
-            showRing(e.clientX, e.clientY, charSize * r.width / c.width)
+            showRing(e.clientX, e.clientY, T().size * r.width / c.width)
         }
         box.addEventListener('pointermove', ringAtChar); box.addEventListener('pointerenter', ringAtChar); box.addEventListener('pointerleave', hideRing)
         // mouse wheel: zoom in / out around the pointer; right or middle button drag: move the picture about
@@ -2446,7 +2508,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             e.preventDefault()
             if (e.shiftKey) {                          // Shift + wheel: the pen size (plain wheel zooms)
                 const d = wheelAmount(e)
-                if (d) { charSize = Math.max(1, Math.min(12, charSize + (d < 0 ? 1 : -1))); penBus.dispatchEvent(new Event('char')); ringAtChar(e) }
+                if (d) { T().size = Math.max(1, Math.min(12, T().size + (d < 0 ? 1 : -1))); penBus.dispatchEvent(new Event(T().evt)); ringAtChar(e) }
                 return
             }
             const view = viewOf(p), r = box.getBoundingClientRect(), z = charZoom
@@ -2473,27 +2535,35 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             e.preventDefault()
             box.setPointerCapture(e.pointerId)
             const c = charCanvas[charSide][p], g = c.getContext('2d'), q = point(e)
-            if (charSide === 'front' && mirrorBack) pushCharUndoAll()          // (the back part is mirrored from the front as you draw, so undo restores both)
+            if (charSide === 'front' && mirrorBack) pushCharUndoPart(p)          // (the back part is mirrored from the front as you draw, so undo restores both)
             else pushCharUndo(charSide, p)
             if (charSide === 'back' && mirrorBack) setMirror(false, 'Mirror is off: the back is your own now.')
-            if (charMode === 'fill') { floodFillOn(g, c.width, c.height, q[0], q[1], tool.color); changed(); return }
+            if (T().mode === 'fill') { floodFillOn(g, c.width, c.height, q[0], q[1], T().color); changed(); return }
             down = true; last = q
-            g.globalCompositeOperation = charMode === 'eraser' ? 'destination-out' : 'source-over'
-            g.fillStyle = tool.color
-            stamp(g, q[0], q[1], charSize); changed()
+            g.globalCompositeOperation = T().mode === 'eraser' ? 'destination-out' : 'source-over'
+            g.fillStyle = T().color
+            stamp(g, q[0], q[1], T().size); changed()
         })
         box.addEventListener('pointermove', (e) => {
             if (!down) return
             const c = charCanvas[charSide][p], g = c.getContext('2d'), q = point(e)
-            stampLine(g, last[0], last[1], q[0], q[1], charSize); last = q; changed()
+            stampLine(g, last[0], last[1], q[0], q[1], T().size); last = q; changed()
         })
         const up = () => { if (!down) return; down = false; charCanvas[charSide][p].getContext('2d').globalCompositeOperation = 'source-over' }
         box.addEventListener('pointerup', up); box.addEventListener('pointercancel', up)
     }
-    window.addEventListener('pointerdown', (e) => { charFocused = !!((windows.character && e.composedPath().includes(windows.character)) || (windows.hair && e.composedPath().includes(windows.hair))) }, true)
+    window.addEventListener('pointerdown', (e) => { { const path = e.composedPath(); charFocused = windows.character && path.includes(windows.character) ? 'character' : windows.hair && path.includes(windows.hair) ? 'hair' : windows.accessory && path.includes(windows.accessory) ? 'accessory' : '' } }, true)
     window.addEventListener('keydown', (e) => {
-        if (!charFocused || !(windows.character || windows.hair) || document.pointerLockElement) return
-        if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); e.stopPropagation(); doCharUndo() }
+        if (!charFocused || document.pointerLockElement) return
+        if (!(e.ctrlKey || e.metaKey) || e.altKey) return
+        const k = e.key.toLowerCase()
+        const redo = k === 'y' || (k === 'z' && e.shiftKey)
+        if (k !== 'z' && k !== 'y') return
+        const t0 = e.composedPath()[0]
+        if (t0 && /^(INPUT|TEXTAREA)$/.test(t0.tagName)) return
+        e.preventDefault(); e.stopPropagation()
+        if (charFocused === 'accessory') redo ? accStep(accHist.redo, accHist.undo) : accStep(accHist.undo, accHist.redo)
+        else { const H = charFocused === 'hair' ? hairHist : charHist; redo ? stepChar(H.redo, H.undo) : stepChar(H.undo, H.redo) }
     }, true)
 
     // keys: only while the message window is the one you last clicked (and not while walking around with the mouse captured)
@@ -2501,10 +2571,12 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     window.addEventListener('pointerdown', onPointer, true)
     function onKey(e) {
         if (!focused || !me || !windows.compose || document.pointerLockElement) return
-        if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'z' || e.key === 'Z')) {
+        if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'z' || e.key === 'Z' || e.key === 'y' || e.key === 'Y')) {
             const t0 = e.composedPath()[0]
             if (t0 && /^(INPUT|TEXTAREA)$/.test(t0.tagName)) return
-            e.preventDefault(); e.stopPropagation(); doUndo(); return
+            e.preventDefault(); e.stopPropagation()
+            if (e.key === 'y' || e.key === 'Y' || e.shiftKey) doRedo(); else doUndo()
+            return
         }
         if (e.ctrlKey || e.metaKey || e.altKey) return
         const t = e.composedPath()[0]

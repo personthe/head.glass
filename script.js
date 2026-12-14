@@ -3230,6 +3230,17 @@ function nearestHit(entries) {
     return entries.find((entry) => entry.box === hits[0].object)
 }
 
+// The hover check runs every frame, but when the mouse and the camera have not moved the answer is the same: the last one is reused (looked at again at least 8 times a second,
+// in case a door or the cabinet opened in the meantime).
+let pickCache = null, pickKey = '', pickAt = 0
+function pickUnderMouseCached() {
+    raycaster.setFromCamera(mouse, camera)                 // (other code reads this ray after the hover check)
+    const now = performance.now(), p = camera.position, q = camera.quaternion
+    const key = mouse.x + ',' + mouse.y + ',' + p.x + ',' + p.y + ',' + p.z + ',' + q.x + ',' + q.y + ',' + q.z + ',' + q.w + ',' + camera.fov + ',' + tapeWindow.pointerInside
+    if (pickCache && key === pickKey && now - pickAt < 125) return pickCache
+    pickKey = key; pickAt = now
+    return (pickCache = pickUnderMouse())
+}
 // One ray -> what is under the mouse right now.
 function pickUnderMouse() {
     if (tapeWindow.pointerInside) return { world: null, button: null }   // the mouse is on the add-cassette window
@@ -3266,7 +3277,7 @@ function pressableUnderMouse() {
 
 function updateHover(dt) {
     const previousButton = hoveredButton
-    ;({ world: hoveredWorld, button: hoveredButton } = pickUnderMouse())
+    ;({ world: hoveredWorld, button: hoveredButton } = pickUnderMouseCached())
 
     // little tick sound when the mouse enters a button
     if (hoveredButton && !previousButton) {
@@ -4206,12 +4217,12 @@ function homeFigureSet(id, p) {
 }
 function updateHomeFigures(dt) {
     for (const f of homeFigures.values()) {
-        const before = f.group.position.clone()
+        const bx = f.group.position.x, bz = f.group.position.z
         f.group.position.lerp(f.target, Math.min(1, dt * 10))
         let d = f.targetYaw - f.yaw; d = Math.atan2(Math.sin(d), Math.cos(d))
         f.yaw += d * Math.min(1, dt * 10)
         f.group.rotation.y = f.yaw
-        const speed = dt > 0 ? Math.hypot(f.group.position.x - before.x, f.group.position.z - before.z) / dt : 0
+        const speed = dt > 0 ? Math.hypot(f.group.position.x - bx, f.group.position.z - bz) / dt : 0
         if (f.model) f.model.update(dt, { speed: speed / (HOME_FIGURE.height / 1.7), airborne: false })
     }
 }

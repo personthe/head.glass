@@ -611,7 +611,9 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
     const smear = new SmearPass(scene, camera)
     composer.addPass(smear)
     const size = renderer.getSize(new THREE.Vector2())
-    const bloom = new UnrealBloomPass(size, DREAM.glow, DREAM.glowSize, DREAM.glowFrom)
+    // the glow is soft anyway: it is worked out at half the size (a quarter of the pixels), which costs far less and looks the same
+    const bloom = new UnrealBloomPass(new THREE.Vector2(Math.max(2, size.x >> 1), Math.max(2, size.y >> 1)), DREAM.glow, DREAM.glowSize, DREAM.glowFrom)
+    bloom.setSize = function (w, h) { UnrealBloomPass.prototype.setSize.call(this, Math.max(2, w >> 1), Math.max(2, h >> 1)) }
     composer.addPass(bloom)
     const dream = new ShaderPass(DreamShader)
     composer.addPass(dream)
