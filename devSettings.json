@@ -4,6 +4,9 @@
     "Cassettes/Picture zoom/zoom in time (s)": 1.5
   },
   "shop": {
+    "Store man/minGapMs": 15000,
+    "Store man/maxGapMs": 30000,
+    "Store man/volume": 0.8,
     "clothes/fits": {
       "glasshead sweater": {
         "w": 322,

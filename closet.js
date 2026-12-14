@@ -283,6 +283,8 @@ function transparentAt(img, clientX, clientY) {
         return ctx.getImageData(0, 0, 1, 1).data[3] < 20;
     } catch (e) { return false; }
 }
+// Back to the room (the home page of THIS site: localhost while developing, head.glass when it is live), never a fixed address.
+function goHome() { window.location.href = '/'; }
 // clicking the open doorway goes back home, same as the BACK HOME button (only when the click lands on the bare room, not on the shop window, the man, etc.)
 document.addEventListener('click', (e) => {
     if (!shopDoorOpen) return;
@@ -290,7 +292,7 @@ document.addEventListener('click', (e) => {
     const bare = t === document.body || t === document.documentElement || (t.closest && t.closest('.roombox'));
     // the store man's pictures are big and mostly see-through: a click through the empty part of them counts as a click on the room behind
     const manPixelClear = t.classList && (t.classList.contains('manimage') || t.classList.contains('manmouth')) && transparentAt(t, e.clientX, e.clientY);
-    if (bare || manPixelClear) window.location.href = 'http://head.glass';
+    if (bare || manPixelClear) goHome();
 });
 document.addEventListener('mouseleave', () => { if (shopDoorOpen) { shopDoorOpen = false; applyRoomImage(); } });
 
@@ -307,7 +309,7 @@ let shrinkSwitch = 0;
 // Instead of document.getElementById("back").addEventListener
 
 $("#back").click(function() {
-  window.location.href = "http://head.glass";
+  goHome();
 });
 
 
@@ -450,10 +452,10 @@ $MUSIC.on('click', function(event) {
 // Plays a random clip from /audio/storeman every few seconds and flaps the mouth
 // (images/manMouth.png) continuously for as long as the line plays.
 // Clips taken out of the rotation (the files stay in /audio/storeman, so a line can be put back by deleting its number here).
-const STOREMAN_REMOVED = [8];            // yl08 = "this is definitely my style right here" (never random; it is one of the try-on lines)
+const STOREMAN_REMOVED = [19];           // yl19 = "this is definitely my style right here" (taken out of the random lines; the files are numbered exactly like the dev window's 'line number')
 const STOREMAN_DRESS_LINES = [3, 4, 6, 8, 11];   // only played when something is put on store man
 const STOREMAN_NIGHT_LINES = [18];       // only part of the random lines between 3:00 and 3:59 am (the shop's 3 AM mode)
-const STOREMAN_LINES = Array.from({ length: 19 }, (_, i) => `./audio/storeman/yl${String(i + 1).padStart(2, '0')}.mp3`);   // line number n = yl0n.mp3
+const STOREMAN_LINES = Array.from({ length: 19 }, (_, i) => `./audio/storeman/yl${String(i + 1).padStart(2, '0')}.mp3?v=2`);   // line number n = yl0n.mp3 (?v=2: the files were renumbered, so browsers must not use old copies)
 function storeManRandomPool() {
   const night = shopMode() === 'threeam';
   const out = [];
@@ -465,8 +467,8 @@ function storeManRandomPool() {
   return out;
 }
 const STOREMAN_TALK = {
-  minGapMs: 5000,     // quiet time between lines (random between min and max)
-  maxGapMs: 14000,
+  minGapMs: 20000,    // quiet time between idle lines (random between min and max; 1000 = 1 second)
+  maxGapMs: 50000,
   firstDelayMs: 2500, // wait after PRESS TO CONTINUE
   volume: 0.9,
   flapMinMs: 90,      // mouth open/close beat while talking (random between min and max)
@@ -749,8 +751,8 @@ $(document).on('keydown', event => {
   man.add(manState, 'line', 1, STOREMAN_LINES.length, 1).name('line number');
   man.add(manState, 'sayLine').name('play that line');
   man.add(manState, 'blink').name('blink now');
-  man.add(STOREMAN_TALK, 'minGapMs', 0, 30000, 100).name('quiet gap min (ms)');
-  man.add(STOREMAN_TALK, 'maxGapMs', 0, 30000, 100).name('quiet gap max (ms)');
+  man.add(STOREMAN_TALK, 'minGapMs', 0, 300000, 500).name('idle pause min (ms, 1000 = 1s)');
+  man.add(STOREMAN_TALK, 'maxGapMs', 0, 300000, 500).name('idle pause max (ms, 1000 = 1s)');
   man.add(STOREMAN_TALK, 'volume', 0, 1, 0.01).name('voice volume');
   man.add(STOREMAN_TALK, 'flapMinMs', 30, 400, 5).name('mouth beat min (ms)');
   man.add(STOREMAN_TALK, 'flapMaxMs', 30, 400, 5).name('mouth beat max (ms)');

@@ -1139,7 +1139,7 @@ width: 500px;
 
 
 
-@media (max-width: 506px) {
+@media (max-width: 520px) {
 
   .menustuff {
     display: flex; 
@@ -1320,7 +1320,7 @@ width: 500px;
 /* ============ PHONES: buttons on top, one scrolling row of clothes under them, store man standing on the carpet ============
    The page is always laid out 506px wide (viewport meta), so this looks the same on every phone.
    The room is pinned to the BOTTOM of the screen so the carpet is at the same spot on tall and short phones. */
-@media (max-width: 506px) {
+@media (max-width: 520px) {
   .menustuff {
     position: fixed !important; top: 8px; left: 0; right: 0; margin: 0 !important; padding: 0 !important;
     flex-direction: row !important; justify-content: center; align-items: flex-start; gap: 10px !important; z-index: 20;

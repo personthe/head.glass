@@ -6,6 +6,7 @@
    By default the picture is the one for the colour (variant) picked in the popup.
    Everything is measured in the 1000 x 1000 space of storemanMAIN.png. */
 (function () {
+  var HAND = "url('" + location.origin + "/mouse/mouse2.png'), pointer";   // the site's own hand cursor
   var SHOP = '429304.myshopify.com';
   var TOKEN = '15398241e154b6070c382b52868c82de';      // the same public storefront token the shop already uses
   var API = 'https://' + SHOP + '/api/2026-07/graphql.json';
@@ -104,7 +105,7 @@
     if (!d.__tryOnStyle) {
       d.__tryOnStyle = true;
       var st = d.createElement('style');
-      st.textContent = '.tryon-btn{display:block;width:100%;box-sizing:border-box;margin:10px 0 0;font:700 18px Arial,Helvetica,sans-serif;letter-spacing:.5px;color:#000;background:#9ff5ff;border:2px solid #111;border-radius:0;min-height:52px;box-shadow:3px 3px 0 #111;cursor:pointer;transition:transform .08s,box-shadow .08s,background .15s}' +
+      st.textContent = '.tryon-btn{display:block;width:100%;box-sizing:border-box;margin:10px 0 0;font:700 18px Arial,Helvetica,sans-serif;letter-spacing:.5px;color:#000;background:#9ff5ff;border:2px solid #111;border-radius:0;min-height:52px;box-shadow:3px 3px 0 #111;transition:transform .08s,box-shadow .08s,background .15s}' +
         '.tryon-btn:hover{background:#6fe9f7}.tryon-btn:active{transform:translate(2px,2px);box-shadow:1px 1px 0 #111}.tryon-btn.on{background:#fe91ff}';
       d.head.appendChild(st);
     }
@@ -240,6 +241,11 @@
   function toggle(title, slotName, url) {
     var slot = SLOTS[slotName], key = title + '|' + url;
     if (worn[slot.group] && worn[slot.group].key === key) { worn[slot.group] = null; redraw(); notifyWorn(); return; }
+    put(title, slotName, url);
+  }
+  function put(title, slotName, url) {                    // put it on (an item already on stays on)
+    var slot = SLOTS[slotName], key = title + '|' + url;
+    if (worn[slot.group] && worn[slot.group].key === key) return;
     var img = new Image(); img.crossOrigin = 'anonymous';
     img.onload = function () {
       worn[slot.group] = { key: key, title: title, slot: slotName, canvas: prepare(img) };
@@ -283,13 +289,133 @@
     requestAnimationFrame(function () {
       moveQueued = false;
       var man = document.querySelector('.manimage'); if (!man || !lastMove) return;
-      man.style.cursor = itemAt(lastMove.clientX, lastMove.clientY) ? 'pointer' : '';
+      man.style.cursor = itemAt(lastMove.clientX, lastMove.clientY) ? HAND : '';
     });
   }, true);
+
+  /* ---------- drag a clothing picture from the shop onto Store Man ---------- */
+  var drag = null, ghost = null, tickId = 0;
+  function zf() { return window.shopZoom || 1; }
+  function frameXY(f, e) {                                 // a pointer position inside a shop frame -> the page's own screen position
+    var r = f.getBoundingClientRect(), w = f.contentWindow;
+    return { x: r.left + e.clientX * r.width / (w.innerWidth || r.width), y: r.top + e.clientY * r.height / (w.innerHeight || r.height) };
+  }
+  function overMan(x, y) {
+    var man = document.querySelector('.manimage'); if (!man) return false;
+    var r = man.getBoundingClientRect();
+    return x > r.left + r.width * 0.02 && x < r.left + r.width * 0.98 && y > r.top - r.height * 0.1 && y < r.top + r.height * 0.9;
+  }
+  function manGlow(on) { var m = document.querySelector('.manimage'); if (m) m.style.filter = on ? 'drop-shadow(0 0 10px #fe91ff) drop-shadow(0 0 3px #fff)' : ''; }
+  function tick() {                                        // the copy follows the pointer with a little spring and swing
+    if (!ghost || !drag) return;
+    var k = 0.2, damp = 0.72;
+    drag.vx = (drag.vx + (drag.tx - drag.px) * k) * damp; drag.vy = (drag.vy + (drag.ty - drag.py) * k) * damp;
+    drag.px += drag.vx; drag.py += drag.vy;
+    var want = Math.max(-40, Math.min(40, drag.vx * 2.2));
+    drag.ang += (want - drag.ang) * 0.25;
+    var z = zf();
+    ghost.style.left = (drag.px / z) + 'px'; ghost.style.top = (drag.py / z) + 'px';
+    ghost.style.transform = 'translate(-50%,-38%) rotate(' + drag.ang.toFixed(2) + 'deg) scale(' + (drag.over ? 1.12 : 1) + ')';
+    tickId = requestAnimationFrame(tick);
+  }
+  function endGhost(dropped) {
+    cancelAnimationFrame(tickId); manGlow(false);
+    var g = ghost; ghost = null; drag = null;
+    if (!g) return;
+    g.style.transition = 'opacity .18s, transform .18s'; g.style.opacity = '0';
+    g.style.transform = g.style.transform.replace(/scale\([^)]*\)/, 'scale(' + (dropped ? 0.4 : 0.7) + ')');
+    setTimeout(function () { g.remove(); }, 220);
+  }
+  function wireDrag(f, d) {
+    if (d.__dragWired) return; d.__dragWired = true;
+    var st = d.createElement('style');
+    st.textContent = '.shopify-buy__product img{-webkit-user-drag:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}';
+    d.head.appendChild(st);
+    d.addEventListener('dragstart', function (e) { e.preventDefault(); });         // no browser drag-and-drop picture
+    d.addEventListener('contextmenu', function (e) { if (e.target && e.target.closest && e.target.closest('.shopify-buy__product-img-wrapper')) e.preventDefault(); });   // long-press must not open the image menu
+    d.addEventListener('touchmove', function (e) { if (drag) e.preventDefault(); }, { passive: false, capture: true });   // once a finger is carrying a picture, the list must not scroll
+    d.addEventListener('click', function (e) { if (Date.now() < (d.__dragEat || 0)) { e.stopPropagation(); e.preventDefault(); } }, true);
+    d.addEventListener('pointerdown', function (e) {
+      if (e.button !== 0 || !products) return;
+      var img = e.target && e.target.closest && e.target.closest('.shopify-buy__product-img-wrapper');
+      var card = img && img.closest('.shopify-buy__product');
+      var pic = card && card.querySelector('.shopify-buy__product__variant-img');
+      var t = card && card.querySelector('.shopify-buy__product__title');
+      var info = t && products[norm(t.textContent)];
+      if (!info || !SLOTS[info.slot] || !pic) return;                               // only things that can be worn
+      var pid = e.pointerId, p0 = frameXY(f, e), started = false, touch = e.pointerType === 'touch', timer = 0, last = p0;
+      try { pic.setPointerCapture(pid); } catch (er) {}
+      function begin(p) {
+        started = true; d.documentElement.style.cursor = HAND;
+        ghost = document.createElement('div');
+        ghost.style.cssText = 'position:fixed;z-index:2147483000;pointer-events:none;width:84px;height:84px;will-change:transform,left,top;filter:drop-shadow(0 4px 6px rgba(0,0,0,.45))';
+        var gi = document.createElement('img'); gi.src = pic.getAttribute('src'); gi.draggable = false;
+        gi.style.cssText = 'width:100%;height:100%;object-fit:contain;pointer-events:none;user-select:none';
+        ghost.appendChild(gi); document.body.appendChild(ghost);
+        drag = { px: p0.x, py: p0.y, tx: p.x, ty: p.y, vx: 0, vy: 0, ang: 0, over: false };
+        tickId = requestAnimationFrame(tick);
+      }
+      function stop() {
+        clearTimeout(timer);
+        d.removeEventListener('pointermove', move, true); d.removeEventListener('pointerup', up, true); d.removeEventListener('pointercancel', up, true);
+        try { pic.releasePointerCapture(pid); } catch (er) {}
+      }
+      function move(ev) {
+        if (ev.pointerId !== pid) return;
+        var p = frameXY(f, ev);
+        last = p;
+        if (!started) {
+          if (touch) { if (Math.hypot(p.x - p0.x, p.y - p0.y) > 10) stop(); return; }   // finger moved before the hold finished: it is a scroll
+          if (Math.hypot(p.x - p0.x, p.y - p0.y) < 7) return;
+          begin(p);
+        }
+        if (drag) { drag.tx = p.x; drag.ty = p.y; drag.over = overMan(p.x, p.y); manGlow(drag.over); }
+      }
+      function up(ev) {
+        if (ev.pointerId !== pid) return;
+        stop();
+        d.documentElement.style.cursor = '';
+        if (!started) return;
+        d.__dragEat = Date.now() + 400;                                             // the click that follows a drag must not open the popup
+        var p = frameXY(f, ev), dropped = ev.type === 'pointerup' && overMan(p.x, p.y);
+        if (dropped) put(norm(t.textContent), info.slot, info.override || hiRes(pic.getAttribute('src')));
+        endGhost(dropped);
+      }
+      d.addEventListener('pointermove', move, true); d.addEventListener('pointerup', up, true); d.addEventListener('pointercancel', up, true);
+      if (touch) timer = setTimeout(function () { begin(last); if (navigator.vibrate) { try { navigator.vibrate(18); } catch (er) {} } }, 450);   // press and hold = pick the item up
+    }, true);
+  }
+
+  /* ---------- REMOVE ALL, above him while he is wearing something ---------- */
+  var rmBtn = null;
+  function updateRemove() {
+    var any = Object.keys(worn).some(function (g) { return worn[g]; });
+    if (!any) { if (rmBtn) rmBtn.style.display = 'none'; return; }
+    var man = document.querySelector('.manimage'); if (!man) return;
+    if (!rmBtn || !rmBtn.isConnected) {
+      rmBtn = document.createElement('button'); rmBtn.type = 'button'; rmBtn.textContent = 'REMOVE ALL';
+      rmBtn.style.cssText = 'position:fixed;z-index:60;font:700 15px Arial,Helvetica,sans-serif;letter-spacing:.5px;color:#000;background:#fe91ff;border:2px solid #111;border-radius:0;padding:6px 14px;box-shadow:3px 3px 0 #111;cursor:' + HAND + ';white-space:nowrap';
+      rmBtn.addEventListener('touchstart', function (e) { e.stopPropagation(); });
+      rmBtn.addEventListener('click', function (e) { e.stopPropagation(); api.off(); });
+      document.body.appendChild(rmBtn);
+    }
+    var r = man.getBoundingClientRect(), top = 64;                                  // (1000-space) the top of his head
+    if (worn.hat) { var hw = worn.hat, hs = effective(hw), hh = hs.w * hw.canvas.height / hw.canvas.width; top = Math.min(top, hs.bottom - hh); }
+    var z = zf(), y = r.top + r.height * top / 1000 - 40;
+    rmBtn.style.display = 'block';
+    rmBtn.style.left = ((r.left + r.width / 2) / z) + 'px';
+    rmBtn.style.top = (Math.max(6, y) / z) + 'px';
+    rmBtn.style.transform = 'translateX(-50%)';
+  }
+  setInterval(updateRemove, 120);
 
   function scan() {
     load();
     if (!products) return;
+    document.querySelectorAll('#collection-component-1687254827412 iframe').forEach(function (f) {
+      var d; try { d = f.contentDocument; } catch (e) { return; }
+      if (d && d.body && d.head) wireDrag(f, d);
+    });
     document.querySelectorAll('iframe[name="frame-modal"]').forEach(function (f) {
       var d; try { d = f.contentDocument; } catch (e) { return; }
       if (d && d.body) wire(d);

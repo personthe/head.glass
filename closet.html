@@ -15,8 +15,9 @@
         var a = screen.width, b = screen.height;            // iPhones always report portrait numbers, Androids swap them: handle both
         var w = landscape ? Math.max(a, b) : Math.min(a, b);
         var c;
-        if (w && w < DESIGN) {
-          var s = (w / DESIGN).toFixed(4);
+        // every portrait touch screen up to a small tablet uses the same 506px phone layout (bigger phones / foldables just see it larger)
+        if (w && (w < DESIGN || (!landscape && w <= 900 && window.matchMedia('(pointer: coarse)').matches))) {
+          var s = (Math.ceil(w / DESIGN * 10000) / 10000).toFixed(4);   // rounded UP so the page is never a hair wider than 506px (that made the phone layout switch off on some devices)
           c = 'width=' + DESIGN + ', initial-scale=' + s + ', minimum-scale=' + s + ', maximum-scale=' + s + ', user-scalable=no';
         } else {
           c = 'width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no';
@@ -66,10 +67,45 @@
 
     <script src="https://code.jquery.com/jquery-3.6.3.min.js" integrity="sha256-pvPw+upLPUjgMXY0G+8O0xUf+/Im1MZjXxxgOcBQBXU=" crossorigin="anonymous"></script>
 
-    <script src="dress.js?v=fit4"></script>
-    <script type="module" src="closet.js?v=fit4" async></script>
+    <script src="dress.js?v=look19"></script>
+    <script type="module" src="closet.js?v=look19" async></script>
 
-    <link rel="stylesheet" type="text/css" href="style.css?v=fit4">
+    <link rel="stylesheet" type="text/css" href="style.css?v=look19">
+    <style id="closet-polish">
+      /* the clothes window: same pink, framed in black with a hard shadow, tidy scrollbar */
+      body .mainGUI { border: 3px solid #ff8ad8; outline: 2px solid #111; box-shadow: 6px 6px 0 #111; border-radius: 0; padding: 12px 8px 12px 12px; }
+      body .mainGUI::-webkit-scrollbar { width: 14px; }
+      body .mainGUI::-webkit-scrollbar-track { background: rgba(255,255,255,.35); border-left: 2px solid #111; }
+      body .mainGUI::-webkit-scrollbar-thumb { background: #ff8ad8; border: 2px solid #111; }
+      body .mainGUI::-webkit-scrollbar-button { background: #ff8ad8; border: 2px solid #111; height: 14px; }
+      /* the pink square scrollbar is drawn by the page itself (see pinkBar), so every browser shows exactly the same one, hovered or not */
+      body .mainGUI.pinkscroll { scrollbar-width: none !important; padding-right: 22px !important; }
+      body .mainGUI.pinkscroll::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }
+      .pinkbar0 { display: block !important; position: sticky; top: 0; width: 100% !important; height: 0 !important; margin: 0 !important; padding: 0 !important; z-index: 8; }
+      .pinkbar { position: absolute; right: -22px; top: 0; width: 14px; box-sizing: border-box; background: rgba(255,255,255,.35); border-left: 2px solid #111; touch-action: none; }
+      .pinkthumb { position: absolute; left: 0; right: 0; top: 0; box-sizing: border-box; background: #ff8ad8; border: 2px solid #111; min-height: 28px; }
+      /* MUSIC and BACK HOME: same size, black outline, hard shadow, press-in click */
+      body .menustuff { gap: 12px; margin-bottom: 14px; }
+      body .music, body .back {
+        box-sizing: border-box; width: 150px; height: 42px; padding: 0 !important;
+        display: flex; align-items: center; justify-content: center; position: relative;
+        border: 2px solid #111; box-shadow: 3px 3px 0 #111;
+        font-family: Arial, Helvetica, sans-serif; font-size: 15px; font-weight: 700; letter-spacing: .8px; user-select: none;
+      }
+      body .music { transition: transform 1.9s, box-shadow .08s, filter .15s, top .08s, left .08s; }
+      body .back  { transition: transform 2s, box-shadow .08s, filter .15s, top .08s, left .08s; }
+      body .music:hover, body .back:hover { filter: brightness(1.12); }
+      body .music:active, body .back:active { top: 2px; left: 2px; box-shadow: 1px 1px 0 #111; }
+      /* on tall phones the room picture stops a little short of the top and the page's cream colour showed through as a light band: fill it dark */
+      html { background-color: #000 !important; }
+      @media (max-width: 520px) {
+        body .mainGUI { outline: 0; box-shadow: none; border-width: 3px 0 !important; padding: 0 !important; }
+        body .mainGUI::-webkit-scrollbar { height: 8px; }
+        body .mainGUI::-webkit-scrollbar-track { border-left: 0; border-top: 2px solid #111; }
+        body .music, body .back { width: 130px; height: 38px; font-size: 14px; }
+        body .menustuff { margin-bottom: 0; }
+      }
+    </style>
 
 
     
@@ -406,8 +442,16 @@
 /* Closet menu: compact rows that fit as many products as the window allows */
 (function () {
   var HOST = 'collection-component-1687254827412';
+  // the site's own mouse pictures, also inside the shop's frames (they don't inherit the page's cursor)
+  function mouseCss() {
+    var o = location.origin, def = "url('" + o + "/mouse/mousemain.png'), auto", hand = "url('" + o + "/mouse/mouse2.png'), auto";
+    return '*,html,body{cursor:' + def + ' !important}' +
+      '.shopify-buy__btn,.shopify-buy__btn *,.shopify-buy__product-img-wrapper,.shopify-buy__product-img-wrapper *,.shopify-buy__btn--close,.shopify-buy__btn--close *,' +
+      '.shopify-buy__quantity-increment,.shopify-buy__quantity-decrement,.shopify-buy__option-select-wrapper,.shopify-buy__option-select,.shopify-buy__option-select__select,' +
+      '.carousel-button,.main-image-wrapper,.main-image-wrapper *,.shopify-buy__product__variant-img,.tryon-btn,select,button,a,label{cursor:' + hand + ' !important}';
+  }
   var CSS = '' +
-    '.shopify-buy__collection-products{display:grid !important;grid-template-columns:repeat(auto-fill,minmax(max(var(--cw,150px),calc((100% - 8px) / 2)),1fr));gap:8px;margin:0 !important;padding:0 !important}' +
+    '.shopify-buy__collection-products{display:grid !important;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0 !important;padding:0 !important}' +
     '.shopify-buy__product{display:flex !important;flex-direction:column;align-items:center;text-align:center;margin:0 !important;width:100% !important;min-width:0 !important;max-width:none !important;padding:5px !important;box-sizing:border-box;border:none !important;box-shadow:none !important}' +
     '.shopify-buy__product-img-wrapper{width:100% !important;margin:0 !important}' +
     '.shopify-buy__product__variant-img{width:100% !important;height:auto !important;aspect-ratio:1/1;object-fit:cover}' +
@@ -419,8 +463,36 @@
     'html.row .shopify-buy__product__title{font-size:12px !important}' +
     // the picture is clickable (same as View Swagger) and wiggles a little while hovered
     '.shopify-buy__product-img-wrapper{cursor:pointer}' +
+    // phone: every card the same size, whatever the title length
+    'html.row body{padding:0 4px 4px 6px !important}' +
+    'html.row .shopify-buy__product{height:100% !important;padding:5px 4px 7px !important}' +
+    'html.row .shopify-buy__product__title{min-height:2.5em;display:-webkit-box !important;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:11px !important;line-height:1.25 !important;margin:6px 0 4px !important;word-break:break-word}' +
+    'html.row .shopify-buy__product__actual-price{font-size:11px !important}' +
+    'html.row .shopify-buy__btn-wrapper{width:100%;margin-top:auto !important}' +
+    'html.row .shopify-buy__btn{width:100% !important;white-space:nowrap;font-size:11px !important;padding:6px 2px !important;letter-spacing:0}' +
     '@keyframes closet-wiggle{0%{transform:rotate(0)}20%{transform:rotate(-3deg) scale(1.03)}45%{transform:rotate(2.5deg) scale(1.03)}70%{transform:rotate(-1.5deg) scale(1.03)}100%{transform:rotate(0) scale(1.03)}}' +
-    '.shopify-buy__product-img-wrapper:hover .shopify-buy__product__variant-img{animation:closet-wiggle .45s ease-in-out}';
+    '.shopify-buy__product-img-wrapper:hover .shopify-buy__product__variant-img{animation:closet-wiggle .45s ease-in-out}' +
+    // ---- look: same pink / black / hard-shadow style as the popup, just tidier ----
+    'body{padding:4px 6px 8px 2px !important}' +
+    // the list scrolls inside this frame, so the pink square scrollbar is drawn here too (same look hovered or not)
+    '::-webkit-scrollbar{width:14px;height:8px}' +
+    '::-webkit-scrollbar-track{background:rgba(255,255,255,.35);border-left:2px solid #111}' +
+    '::-webkit-scrollbar-thumb{background:#ff8ad8;border:2px solid #111;border-radius:0}' +
+    '::-webkit-scrollbar-button{background:#ff8ad8;border:2px solid #111;height:14px;border-radius:0}' +
+    '::-webkit-scrollbar-corner{background:#ff8ad8}' +
+    '.shopify-buy__collection-products{gap:10px !important}' +
+    'html:not(.row) .shopify-buy__product{padding:6px 6px 8px !important}' +
+    'html:not(.row) .shopify-buy__product__title{font-size:12px !important}' +
+    'html:not(.row) .shopify-buy__btn{padding:6px 8px !important;font-size:12px !important}' +
+    '.shopify-buy__product{background:rgba(255,238,248,.62) !important;border:2px solid #111 !important;box-shadow:3px 3px 0 #111 !important;padding:8px 8px 10px !important;transition:background .15s}' +
+    '.shopify-buy__product:hover{box-shadow:3px 3px 0 #111 !important;background:rgba(255,246,252,.85) !important}' +
+    '.shopify-buy__product__variant-img{object-fit:contain !important;background:transparent !important;border:0 !important}' +
+    '.shopify-buy__product__title{font:700 13px/1.2 Arial,Helvetica,sans-serif !important;color:#111 !important;margin:8px 0 4px !important}' +
+    '.shopify-buy__product__price{margin:0 0 8px !important}' +
+    '.shopify-buy__product__actual-price{display:inline-block;font:700 12px Arial,Helvetica,sans-serif !important;color:#111 !important;background:#fe91ff;border:2px solid #111;padding:1px 8px}' +
+    '.shopify-buy__btn{font:700 13px Arial,Helvetica,sans-serif !important;letter-spacing:.3px;color:#000 !important;background:#fe91ff !important;border:2px solid #111 !important;border-radius:0 !important;box-shadow:2px 2px 0 #111;padding:7px 14px !important;transition:transform .08s,box-shadow .08s,background .15s}' +
+    '.shopify-buy__btn:hover{background:#ff6bff !important}' +
+    '.shopify-buy__btn:active{transform:translate(1px,1px);box-shadow:1px 1px 0 #111}';
 
   function frame() {
     var h = document.getElementById(HOST);
@@ -440,14 +512,14 @@
       });
     }
     var st = d.getElementById('closet-fit');
-    if (!st) { st = d.createElement('style'); st.id = 'closet-fit'; st.textContent = CSS; d.head.appendChild(st); }
+    if (!st) { st = d.createElement('style'); st.id = 'closet-fit'; st.textContent = CSS + mouseCss(); d.head.appendChild(st); }
     // thumbnail scales with window height: short windows get smaller rows (more rows visible)
-    var row = window.matchMedia('(max-width: 506px)').matches;   // phones: ONE horizontal row, scroll sideways
+    var row = window.matchMedia('(max-width: 520px)').matches;   // phones: ONE horizontal row, scroll sideways
     var cw = row ? 118 : Math.max(95, Math.min(135, Math.round(window.innerHeight / (window.shopZoom || 1) * 0.16)));
     d.documentElement.style.setProperty('--cw', cw + 'px');
     d.documentElement.classList.toggle('row', row);
     var n = d.querySelectorAll('.shopify-buy__product').length;
-    f.style.width = row && n ? (n * (cw + 8)) + 'px' : '100%';
+    f.style.width = row && n ? (n * cw + (n - 1) * 10 + 8 + 14) + 'px' : '100%';   // cards + gaps + the page's side padding + a little room at the end
     f.style.height = d.body.scrollHeight + 'px';
     fitPanel(d, row);
   }
@@ -455,13 +527,14 @@
   function fitPanel(d, row) {
     var gui = document.getElementById('mainGUI');
     if (!gui) return;
-    if (row) { gui.style.removeProperty('height'); gui.style.removeProperty('max-height'); return; }
+    pinkBar(gui, row);
+    if (row) { gui.style.setProperty('height', 'auto', 'important'); gui.style.setProperty('max-height', 'none', 'important'); return; }   // phone: the box is exactly as tall as the cards
     var cards = d.querySelectorAll('.shopify-buy__product');
     if (cards.length < 2) return;
     var tops = [], bottom = 0;
     cards.forEach(function (c) {
       var r = c.getBoundingClientRect();
-      var t = Math.round(r.top);
+      var t = Math.round(r.top / 8) * 8;                // tolerate small shifts (hover, wiggle) so rows are never miscounted
       if (tops.indexOf(t) < 0) tops.push(t);
       if (tops.indexOf(t) < 2 && r.bottom > bottom) bottom = r.bottom;   // bottom of the 2nd row
     });
@@ -471,6 +544,50 @@
     gui.style.setProperty('height', h + 'px', 'important');
     gui.style.setProperty('max-height', h + 'px', 'important');
   }
+  // our own scrollbar for the clothes window (desktop): same pink square bar in every browser
+  function pinkBar(gui, row) {
+    var holder = gui.querySelector(':scope > .pinkbar0');
+    if (row) { if (holder) holder.remove(); gui.classList.remove('pinkscroll'); return; }
+    gui.classList.add('pinkscroll');
+    if (!holder) {
+      holder = document.createElement('div'); holder.className = 'pinkbar0';
+      holder.innerHTML = '<div class="pinkbar"><div class="pinkthumb"></div></div>';
+      gui.insertBefore(holder, gui.firstChild);
+      var bar = holder.firstChild, thumb = bar.firstChild;
+      gui.addEventListener('scroll', function () { pinkBar.update(gui); });
+      var drag = null;
+      thumb.addEventListener('pointerdown', function (e) {
+        e.preventDefault(); e.stopPropagation();
+        drag = { y: e.clientY, top: gui.scrollTop, k: bar.offsetHeight / bar.getBoundingClientRect().height };
+        try { thumb.setPointerCapture(e.pointerId); } catch (er) {}
+      });
+      thumb.addEventListener('pointermove', function (e) {
+        if (!drag) return;
+        var room = bar.clientHeight - thumb.offsetHeight, max = gui.scrollHeight - gui.clientHeight;
+        if (room > 0) gui.scrollTop = drag.top + (e.clientY - drag.y) * drag.k * max / room;
+      });
+      thumb.addEventListener('pointerup', function () { drag = null; });
+      thumb.addEventListener('pointercancel', function () { drag = null; });
+      bar.addEventListener('pointerdown', function (e) {                    // click the track: jump a page up/down
+        if (e.target !== bar) return;
+        var r = thumb.getBoundingClientRect();
+        gui.scrollTop += (e.clientY < r.top ? -1 : 1) * gui.clientHeight * 0.9;
+      });
+    }
+    pinkBar.update(gui);
+  }
+  pinkBar.update = function (gui) {
+    var holder = gui.querySelector(':scope > .pinkbar0'); if (!holder) return;
+    var bar = holder.firstChild, thumb = bar.firstChild;
+    var ch = gui.clientHeight, sh = gui.scrollHeight, max = sh - ch;
+    bar.style.height = ch + 'px';
+    if (max <= 1) { bar.style.display = 'none'; return; }
+    bar.style.display = 'block';
+    var th = Math.max(28, Math.round(ch * ch / sh));
+    thumb.style.height = th + 'px';
+    thumb.style.top = Math.round((ch - th) * gui.scrollTop / max) + 'px';
+  };
+  setInterval(function () { var g = document.getElementById('mainGUI'); if (g && g.classList.contains('pinkscroll')) pinkBar.update(g); }, 300);
   function watch() {
     var h = document.getElementById(HOST);
     if (!h) return setTimeout(watch, 300);
@@ -478,8 +595,26 @@
     var n = 0, t = setInterval(function () { apply(); if (++n > 40) clearInterval(t); }, 250);
   }
   window.addEventListener('resize', apply);
-  window.matchMedia('(max-width: 506px)').addEventListener('change', apply);
+  window.matchMedia('(max-width: 520px)').addEventListener('change', apply);
   watch();
+})();
+</script>
+<script>
+/* Phones: the room picture is anchored a little below the top on tall screens, which left a black band. Scale it up (keeping the floor where it is) so the room fills the whole screen. */
+(function () {
+  function roomFit() {
+    var rb = document.querySelector('.roombox'); if (!rb) return;
+    var phone = window.matchMedia('(max-width: 520px)').matches, gap = window.innerHeight - 1000;
+    if (!phone || gap <= 0) { ['top', 'height', 'left'].forEach(function (p) { rb.style.removeProperty(p); }); return; }
+    var H0 = 1350, k = 1 + gap / 0.6 / H0;                         // the floor line is about 60% down the picture
+    rb.style.setProperty('top', '0px', 'important');
+    rb.style.setProperty('height', Math.round(H0 * k) + 'px', 'important');
+    rb.style.setProperty('left', Math.round(-1000 - 1253 * (k - 1)) + 'px', 'important');
+  }
+  roomFit();
+  window.addEventListener('resize', roomFit);
+  window.addEventListener('orientationchange', function () { setTimeout(roomFit, 300); });
+  setTimeout(roomFit, 600); setTimeout(roomFit, 2000);
 })();
 </script>
 <script>
@@ -509,6 +644,8 @@
       /* the title + price boxes are drawn across the top of the photo and used to swallow the hover there: let the mouse pass through them */
       '.shopify-buy__product__title,.shopify-buy__product__price{pointer-events:none}';
     d.head.appendChild(st);
+    var cs = d.createElement('style'); cs.textContent = (function () { var o = location.origin, def = "url('" + o + "/mouse/mousemain.png'), auto", hand = "url('" + o + "/mouse/mouse2.png'), auto"; return '*,html,body{cursor:' + def + ' !important}.shopify-buy__btn,.shopify-buy__btn *,.shopify-buy__btn--close,.shopify-buy__btn--close *,.shopify-buy__quantity-increment,.shopify-buy__quantity-decrement,.shopify-buy__option-select-wrapper,.shopify-buy__option-select,.shopify-buy__option-select__select,.carousel-button,.main-image-wrapper,.main-image-wrapper *,.shopify-buy__product__variant-img,.tryon-btn,select,button,a,label{cursor:' + hand + ' !important}'; })();
+    d.head.appendChild(cs);
 
     /* ---- readability / formatting for the product popup ---- */
     var ps = d.createElement('style');
@@ -539,7 +676,11 @@
       '.shopify-buy__carousel-item--selected{opacity:1 !important;border-color:#111 !important}' +
       '.carousel-button-arrow{width:26px !important;height:26px !important;opacity:.85;filter:brightness(0)}' +
       '.carousel-button:hover .carousel-button-arrow{opacity:1}' +
-      '.shopify-buy__btn--close{opacity:1 !important}';
+      // dusty pink (the shop cards' colour) behind the popup so light and white clothes stand out
+      '.shopify-buy__modal,.shopify-buy__modal .shopify-buy__product,.shopify-buy__modal .shopify-buy__product__title,.shopify-buy__modal .shopify-buy__carousel{background-color:#e6c4ce !important}' +
+      '.shopify-buy__btn--close{opacity:1 !important}' +
+      // phones: the stock X sits above the window (off the screen): put a visible pink square X in the top corner instead
+      '@media (max-width:700px){.shopify-buy__btn--close{position:fixed !important;top:10px !important;right:14px !important;left:auto !important;width:44px !important;height:44px !important;min-height:0 !important;padding:0 !important;display:flex !important;align-items:center;justify-content:center;background:#fe91ff !important;color:#000 !important;border:2px solid #111 !important;border-radius:0 !important;box-shadow:3px 3px 0 #111;font:700 30px/1 Arial,sans-serif !important;z-index:2147483000 !important;opacity:1 !important}.shopify-buy__btn--close span{color:#000 !important}}';
     d.head.appendChild(ps);
 
     /* turn "intro. • bullet • bullet" into a paragraph + tidy bullet list (once per product) */
