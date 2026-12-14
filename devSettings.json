@@ -3,5 +3,50 @@
     "Cassettes/Tape hover zoom/amount (degrees)": 1,
     "Cassettes/Picture zoom/zoom in time (s)": 1.5
   },
-  "shop": {}
+  "shop": {
+    "clothes/fits": {
+      "glasshead sweater": {
+        "w": 322,
+        "cx": 492,
+        "top": 308,
+        "cutBehind": true,
+        "cutShift": 0.02,
+        "cutWiden": 0.92,
+        "cutDeepen": 2.95,
+        "cutLift": -0.02
+      },
+      "jeffs dumb schleep": {
+        "cx": 499,
+        "top": 308,
+        "cutBehind": true,
+        "cutWiden": 1.04,
+        "cutDeepen": 3.27,
+        "cutLift": 0.026
+      },
+      "farmer tee": {
+        "cx": 499,
+        "top": 333,
+        "cutBehind": true,
+        "cutWiden": 0.97,
+        "cutDeepen": 4.51,
+        "cutLift": 0.002
+      },
+      "rainbow black glasshead sweatshirt": {
+        "cutOn": false
+      },
+      "rnb-bot tee": {
+        "cx": 499,
+        "top": 332,
+        "cutBehind": true,
+        "cutDeepen": 4.86
+      },
+      "london's corpse hoodie": {
+        "top": 204,
+        "cutBehind": true,
+        "cutWiden": 1.3,
+        "cutDeepen": 2.3,
+        "cutLift": 0.084
+      }
+    }
+  }
 }

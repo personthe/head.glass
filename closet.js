@@ -450,10 +450,20 @@ $MUSIC.on('click', function(event) {
 // Plays a random clip from /audio/storeman every few seconds and flaps the mouth
 // (images/manMouth.png) continuously for as long as the line plays.
 // Clips taken out of the rotation (the files stay in /audio/storeman, so a line can be put back by deleting its number here).
-const STOREMAN_REMOVED = [8];   // yl08 = "this is definitely my style right here"
-const STOREMAN_LINES = Array.from({ length: 19 }, (_, i) => i + 1)
-  .filter((n) => !STOREMAN_REMOVED.includes(n))
-  .map((n) => `./audio/storeman/yl${String(n).padStart(2, '0')}.mp3`);
+const STOREMAN_REMOVED = [8];            // yl08 = "this is definitely my style right here" (never random; it is one of the try-on lines)
+const STOREMAN_DRESS_LINES = [3, 4, 6, 8, 11];   // only played when something is put on store man
+const STOREMAN_NIGHT_LINES = [18];       // only part of the random lines between 3:00 and 3:59 am (the shop's 3 AM mode)
+const STOREMAN_LINES = Array.from({ length: 19 }, (_, i) => `./audio/storeman/yl${String(i + 1).padStart(2, '0')}.mp3`);   // line number n = yl0n.mp3
+function storeManRandomPool() {
+  const night = shopMode() === 'threeam';
+  const out = [];
+  for (let n = 1; n <= STOREMAN_LINES.length; n++) {
+    if (STOREMAN_REMOVED.includes(n) || STOREMAN_DRESS_LINES.includes(n)) continue;
+    if (STOREMAN_NIGHT_LINES.includes(n) && !night) continue;
+    out.push(n - 1);
+  }
+  return out;
+}
 const STOREMAN_TALK = {
   minGapMs: 5000,     // quiet time between lines (random between min and max)
   maxGapMs: 14000,
@@ -466,7 +476,7 @@ const STOREMAN_TALK = {
 (function () {
   const mouth = document.querySelector('.manmouth');
   if (!mouth) return;
-  let last = -1, timer = null, started = false, flapTimer = 0, talking = true, current = null;
+  let last = -1, lastDress = -1, timer = null, started = false, flapTimer = 0, talking = true, current = null;
 
   function setMouth(open) { mouth.style.display = open ? 'block' : 'none'; }
 
@@ -491,7 +501,7 @@ const STOREMAN_TALK = {
     shutUp();
     let i;
     if (typeof forced === 'number') i = forced;
-    else { do { i = Math.floor(Math.random() * STOREMAN_LINES.length); } while (i === last && STOREMAN_LINES.length > 1); }
+    else { const pool = storeManRandomPool(); do { i = pool[Math.floor(Math.random() * pool.length)]; } while (i === last && pool.length > 1); }
     last = i;
     const audio = new Audio(STOREMAN_LINES[i]);
     audio.volume = STOREMAN_TALK.volume;
@@ -532,6 +542,11 @@ const STOREMAN_TALK = {
   window.storeMan = {
     lineCount: STOREMAN_LINES.length,
     say: (index) => speak(typeof index === 'number' ? index : undefined),
+    sayDress() {                       // a line for when something is put on him (never the same one twice in a row)
+      const options = STOREMAN_DRESS_LINES.map((n) => n - 1).filter((i) => i !== lastDress);
+      lastDress = options[Math.floor(Math.random() * options.length)];
+      speak(lastDress);
+    },
     setTalking(on) {
       talking = !!on;
       if (!talking) shutUp();
@@ -653,6 +668,8 @@ $(document).on('keydown', event => {
   const gui = new GUI({ title: 'SHOP DEV  ( . to close )' });
   const el = gui.domElement;
   el.classList.add('shop-dev');
+  // the page cancels every touch (touchstart -> preventDefault) so the shop does not scroll / zoom; that must not reach this window, or touch and pen taps do nothing here
+  ['touchstart', 'touchend', 'touchmove'].forEach((t) => el.addEventListener(t, (e) => e.stopPropagation()));
   el.classList.add('dev-hidden');
   ['--font-size:15px', '--input-font-size:15px', '--width:400px', '--name-width:46%', '--widget-height:30px', '--padding:6px', '--spacing:6px'].forEach(v => {
     const [k, val] = v.split(':'); el.style.setProperty(k, val);
@@ -738,6 +755,57 @@ $(document).on('keydown', event => {
   man.add(STOREMAN_TALK, 'flapMinMs', 30, 400, 5).name('mouth beat min (ms)');
   man.add(STOREMAN_TALK, 'flapMaxMs', 30, 400, 5).name('mouth beat max (ms)');
 
+  // ---- clothes on him: a fit for each ITEM (all its colours share it). Put an item on and its numbers show up here. ----
+  // Sizes are in the 1000 x 1000 space of his picture. Every slider has - and + buttons for one step at a time.
+  if (window.dress) {
+    const D = window.dress, redo = () => D.redraw();
+    const stepper = (c) => {                       // - / + buttons on a slider
+      const box = c.$widget;
+      box.style.display = 'flex'; box.style.alignItems = 'center';
+      const mk = (txt, dir) => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.textContent = txt; b.title = (dir > 0 ? '+' : '-') + (c._step || 1);
+        b.style.cssText = 'flex:0 0 26px;height:24px;margin-left:3px;padding:0;cursor:pointer;background:#3a3a3a;color:#fff;border:1px solid #666;border-radius:3px;font:700 15px/1 Arial';
+        b.addEventListener('click', (e) => {
+          e.preventDefault(); e.stopPropagation();
+          const step = c._step || 1, v = Number((c.getValue() + dir * step).toFixed(5));
+          c.setValue(v);                           // (it keeps to the slider's limits)
+        });
+        box.appendChild(b);
+      };
+      mk('−', -1); mk('+', +1);
+      return c;
+    };
+    const items = gui.addFolder('Clothes on him (fit per item)');
+    const sub = [];
+    const LIMITS = { w: [40, 800, 1], cx: [0, 1000, 1], top: [0, 700, 1], bottom: [0, 700, 1], cy: [0, 900, 1], cutShift: [-0.3, 0.3, 0.002], cutWiden: [0.2, 6, 0.01], cutDeepen: [0.2, 8, 0.01], cutLift: [-0.2, 0.2, 0.002] };
+    const NAMES = { w: 'width', cx: 'centre left / right', top: 'top (up / down)', bottom: 'bottom (up / down)', cy: 'centre up / down', cutOn: 'cut the neck hole', cutBehind: 'put the cut piece back behind him', cutShift: 'neck cut: left / right', cutWiden: 'neck cut: wider / narrower', cutDeepen: 'neck cut: deeper / shallower', cutLift: 'neck cut: up / down' };
+    function rebuild() {
+      while (sub.length) sub.pop().destroy();
+      const list = D.wornItems();
+      items.title(list.length ? 'Clothes on him (fit per item)' : 'Clothes on him (put something on to fit it)');
+      list.forEach((it) => {
+        const f = items.addFolder(it.title + '  [' + it.slot + ']');
+        sub.push(f);
+        const o = Object.assign({}, it.values);
+        const changed = () => D.setFit(it.title, o);
+        Object.keys(o).forEach((k) => {
+          if (k === 'cutOn' || k === 'cutBehind') { f.add(o, k).name(NAMES[k]).onChange(changed); return; }
+          const [lo, hi, st] = LIMITS[k];
+          stepper(f.add(o, k, lo, hi, st).name(NAMES[k]).onChange(changed));
+        });
+        f.add({ reset() { D.resetFit(it.title); rebuild(); } }, 'reset').name('back to automatic');
+      });
+    }
+    D.onWornChange = rebuild;
+    rebuild();
+    const af = gui.addFolder('Longsleeve: hide his arms (all)');
+    stepper(af.add(D.arms, 'fromX', 0.1, 0.45, 0.005).name('hide outside (x)').onChange(redo));
+    stepper(af.add(D.arms, 'y0', 0.2, 0.5, 0.005).name('from height').onChange(redo));
+    stepper(af.add(D.arms, 'y1', 0.3, 0.7, 0.005).name('to height').onChange(redo));
+    gui.add({ off() { D.off(); } }, 'off').name('take everything off');
+  }
+
   // ---- window / page ----
   const page = gui.addFolder('Page');
   const pageState = {
@@ -768,16 +836,19 @@ $(document).on('keydown', event => {
 
   let devMode = false, applying = false, saveTimer = 0;
   fetch('/__dev/ping', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((d) => { devMode = !!(d && d.dev === true); }).catch(() => {});
-  gui.onChange(() => {
+  function queueSave() {
     if (applying || !devMode) return;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
       const values = {};
       savedControllers().forEach(({ key, c }) => { if (c.getValue() !== defaults[key]) values[key] = c.getValue(); });
+      if (window.dress && Object.keys(window.dress.fits).length) values['clothes/fits'] = window.dress.fits;   // each item's fit
       fetch('/__dev/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ scope: 'shop', values }) })
         .catch((e) => console.warn('[dev settings] could not save', e));
     }, 500);
-  });
+  }
+  gui.onChange(queueSave);
+  if (window.dress) window.dress.onFitsChange = queueSave;     // item fits are saved with the rest
   fetch('./devSettings.json?v=' + Date.now(), { cache: 'no-store' })
     .then((r) => (r.ok ? r.json() : {}))
     .then((all) => {

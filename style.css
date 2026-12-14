@@ -1368,5 +1368,8 @@ width: 500px;
 .lil-gui.shop-dev .controller.function .name { width: 100% !important; flex: 1 1 100% !important; }
 .lil-gui.shop-dev .controller.function button { width: 100% !important; text-align: center; }
 .lil-gui.shop-dev.closed > .children, .lil-gui.shop-dev .lil-gui.closed > .children { display: none !important; }
+/* the folder open/close slide leaves a fixed height behind when the folder is hidden with display:none, so folders that were closed would never show their contents again: no slide, always natural height */
+.lil-gui.shop-dev .children { height: auto !important; transition: none !important; }
+.lil-gui.shop-dev.transition > .children, .lil-gui.shop-dev .lil-gui.transition > .children { height: auto !important; }
 .lil-gui.shop-dev .controller select, .lil-gui.shop-dev .controller input[type=text] { width: 100% !important; }
 .lil-gui.shop-dev.dev-hidden { display: none !important; }
