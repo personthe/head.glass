@@ -70,6 +70,16 @@ export function inkBox(source, w, h) {
     return x1 < 0 ? null : { x0, y0, x1, y1, w: x1 - x0 + 1, h: y1 - y0 + 1 }
 }
 
+// where the ink is sideways in a band of rows (ya .. yb, inclusive) of a picture: { x0, x1 } or null
+function inkCols(source, w, h, ya, yb) {
+    const c = document.createElement('canvas'); c.width = w; c.height = h
+    const g = c.getContext('2d'); g.drawImage(source, 0, 0)
+    const d = g.getImageData(0, 0, w, h).data
+    let x0 = w, x1 = -1
+    for (let y = Math.max(0, ya); y <= Math.min(h - 1, yb); y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > 20) { if (x < x0) x0 = x; if (x > x1) x1 = x }
+    return x1 < 0 ? null : { x0, x1 }
+}
+
 // soft joints: the end of a part that joins the body fades out over a few pixels, so the joins don't look cut.
 // fade = { edge: 'top' | 'bottom' | 'left' | 'right', px }
 function fadedCopy(image, size, fade) {
@@ -287,7 +297,25 @@ export async function buildCharacter(skin) {
     const torsoH = fb('torso') ? fb('torso').h : 30, torsoW = fb('torso') ? fb('torso').w : 30
     const headH = fb('head') ? fb('head').h : 30
     const hipY = legLen * PX, shoulderY = hipY + (torsoH - 6) * PX, neckY = hipY + (torsoH - 1) * PX
-    const hipX = Math.max(2, torsoW * 0.2) * PX, shoulderX = Math.max(3, torsoW / 2 - 5) * PX
+    // legs: each hangs from the middle of its THIGH (the top few rows of the drawing, not the middle of the whole drawing: a foot pointing out would drag the leg with it),
+    // and the two are spaced from where the body ends at the hips, but never so close that the thighs overlap
+    const legTop = (p, side) => {
+        const im = img[side][p], b = box[side][p]
+        if (!im || !b) return null
+        const c = inkCols(im, ...PART_SIZES[p], b.y0, b.y0 + Math.max(1, Math.min(5, Math.floor(b.h / 4))))
+        return c ? { cx: (c.x0 + c.x1 + 1) / 2, w: c.x1 - c.x0 + 1 } : null
+    }
+    const legCx = (p, side, b) => { const t = legTop(p, side); return t ? t.cx : (b.x0 + b.x1 + 1) / 2 }
+    let hipX = Math.max(2, torsoW * 0.2) * PX
+    {
+        const side = img.front.torso ? 'front' : 'back', tb = box[side].torso
+        let bottomW = torsoW
+        if (tb && img[side].torso) { const c = inkCols(img[side].torso, ...PART_SIZES.torso, tb.y1 - 3, tb.y1); if (c) bottomW = c.x1 - c.x0 + 1 }     // (the hips: the last rows of the body)
+        const tr = legTop('legR', 'front') || legTop('legR', 'back'), tl = legTop('legL', 'front') || legTop('legL', 'back')
+        const need = ((tr ? tr.w : 6) + (tl ? tl.w : 6)) / 4 + 0.5                           // half the distance between the leg centres at least
+        hipX = Math.max(need, Math.max(2, bottomW * 0.25)) * PX
+    }
+    const shoulderX = Math.max(3, torsoW / 2 - 5) * PX
 
     const group = new THREE.Group()
     const body = new THREE.Group()          // everything that bobs while breathing / walking
@@ -323,7 +351,7 @@ export async function buildCharacter(skin) {
     const kneeDown = legInk >= 6 ? Math.round(legInk / 2) : 0                  // how many little pixels below the hip the knee is (0 = a leg too small to bend)
     for (const [p, x] of [['legR', hipX], ['legL', -hipX]]) {
         const pivot = new THREE.Group(); pivot.position.set(x, hipY, 0); body.add(pivot); pivots[p] = pivot
-        if (!kneeDown) { addPart(p, pivot, (side, b) => [(b.x0 + b.x1 + 1) / 2, b.y0]); continue }
+        if (!kneeDown) { addPart(p, pivot, (side, b) => [legCx(p, side, b), b.y0]); continue }
         const knee = new THREE.Group(); knee.position.set(0, -kneeDown * PX, 0); pivot.add(knee); pivots[p + 'Knee'] = knee
         const [pw, ph] = PART_SIZES[p]
         for (const side of ['front', 'back']) {
@@ -331,7 +359,7 @@ export async function buildCharacter(skin) {
             if (!im || !b) continue
             const K = Math.min(ph - 1, b.y0 + kneeDown)                          // the picture row where the knee is
             const part = (y0, y1) => { const c = document.createElement('canvas'); c.width = pw; c.height = y1 - y0; c.getContext('2d').drawImage(im, 0, y0, pw, y1 - y0, 0, 0, pw, y1 - y0); return c }
-            const ax = (b.x0 + b.x1 + 1) / 2, j = JOIN[p]
+            const ax = legCx(p, side, b), j = JOIN[p]
             const up = sidePlane(part(0, K), [pw, K], ax, b.y0, side === 'back', j.depth, null, j.order || 0)
             const low = sidePlane(part(K, ph), [pw, ph - K], ax, 0, side === 'back', j.depth, null, j.order || 0)
             pivot.add(up); knee.add(low)
@@ -401,7 +429,7 @@ export async function buildCharacter(skin) {
         const anchorOf = (p, side, b) => {
             if (p === 'head') return headAnchor(side, b)
             if (p === 'torso') return [(b.x0 + b.x1 + 1) / 2, b.y1 + 1]
-            if (p === 'legR' || p === 'legL') return [(b.x0 + b.x1 + 1) / 2, b.y0]
+            if (p === 'legR' || p === 'legL') return [legCx(p, side, b), b.y0]
             const inner = (p === 'armR') === (side === 'front') ? b.x1 + 1 : b.x0
             return [inner, (b.y0 + b.y1 + 1) / 2]
         }
