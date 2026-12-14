@@ -179,6 +179,7 @@ $('.lil-gui').append('<img src="imges/bf.jpg" class="MIGDE">')
 gui.add(document, 'title')
 
 $(document).on('keydown', (event) => {
+    if (inChatRoom()) return   // (typing a comma in a chat message must not open it)
     if (!devMode) return   // the debug window only exists while developing (npm run dev), never on the live site
     if (event.key === ',') {
         $('.lil-gui').show()
@@ -430,6 +431,7 @@ scene.add(topLightAlwaysOn, topLightSwitched)
 const blackMaterial = new THREE.MeshBasicMaterial({ color: 'black' })     // TV screen off
 const textMaterial = new THREE.MeshBasicMaterial({ color: 'white', wireframe: true })
 
+const grassTask = startLoadTask('grass world', 6000000)     // the chat room's grass is loaded and drawn once while the loading screen is up, so the pink door has nothing left to do
 const textureTask = startLoadTask('tv picture', 400000)
 const tvPictureTexture = new THREE.TextureLoader().load(
     './imges/glasshead-youtube.jpg', textureTask.finish, undefined, (e) => textureTask.onError(e))
@@ -1930,6 +1932,7 @@ function showCheatNote(text) {
 
 let customTyped = ''
 window.addEventListener('keydown', async (event) => {
+    if (inChatRoom()) return
     if (event.ctrlKey || event.metaKey || event.altKey || event.key.length !== 1) return
     const target = event.target
     if (target && (target.isContentEditable || /^(input|textarea|select)$/i.test(target.tagName || ''))) return   // (typing in the tape window's boxes)
@@ -2123,6 +2126,7 @@ function endDrag() {
 }
 
 window.addEventListener('mousedown', (event) => {
+    if (inChatRoom()) return
     if (event.button !== 0 || !state.cabinetOpen || state.loadedCassette || !hoverSettings.dragEnabled) return
     const { button } = pickUnderMouse()
     const tape = cassettes.find((t) => t.button === button)
@@ -2307,6 +2311,7 @@ function setPhotoMusic(on) {
 
 const playerZoom = { level: 0 }   // 0 = no zoom, 1 = full zoom (hoverSettings.playerZoomAmount degrees)
 window.addEventListener('wheel', (event) => {
+    if (inChatRoom()) return
     if (!state.cabinetOpen || !state.loadedCassette || hoveredWorld?.box !== playerZoomBox) return
     const step = Math.max(-0.2, Math.min(0.2, -event.deltaY * 0.001 * hoverSettings.playerZoomSensitivity))   // one wheel notch is about 0.12
     playerZoom.level = Math.max(0, Math.min(1, playerZoom.level + step))
@@ -2619,6 +2624,7 @@ function frameUnderMouse() {
 }
 
 window.addEventListener('mousedown', (event) => {
+    if (inChatRoom()) return
     if (event.button !== 0 || !frameHoldable() || holdFrame.held) return
     mouse.x = event.clientX / sizes.width * 2 - 1
     mouse.y = -(event.clientY / sizes.height) * 2 + 1
@@ -2786,6 +2792,8 @@ document.body.appendChild(whiteFade)
 let doorScene = null     // the room-side cutscene while it runs
 let grassWorld = null    // { scene, camera, active, shownAt } once the grass file has loaded
 let grassPromise = null
+// true once you are in the chat room (on the grass): the room's own mouse / keyboard actions (door, head, tapes, photo frame...) stop
+function inChatRoom() { return !!(grassWorld && grassWorld.active) }
 // head.glass/chat is this same page (public path /chat, see vite.config.js): it opens straight on the grass, no door scene
 const CHAT_PAGE = !!window.__GH_CHAT_PAGE
 
@@ -2794,7 +2802,7 @@ function loadGrassWorld() {
     if (grassPromise) return grassPromise
     grassPromise = (async () => {
         const { createGrassWorld } = await import('./grassWorld.js')
-        const world = await createGrassWorld({ renderer, gltfLoader, file: GRASS.file, skyFile: GRASS.sky, view: GRASS.camera })
+        const world = await createGrassWorld({ renderer, gltfLoader, file: GRASS.file, skyFile: GRASS.sky, view: GRASS.camera, onProgress: grassTask.onProgress })
         grassWorld = Object.assign(world, { active: false, shownAt: 0 })
         // the door on the grass leads back home (it plays its own opening + fade to white first)
         grassWorld.onLeaveStart = () => { try { sfx.doorOpen.currentTime = 0; sfx.doorOpen.play().catch(() => {}) } catch (e) {} }
@@ -3234,6 +3242,7 @@ function pickUnderMouse() {
 }
 
 window.addEventListener('click', () => {
+    if (inChatRoom()) return
     if (performance.now() < suppressClickUntil) return   // that was the end of a drag, not a click
     const { world, button } = pickUnderMouse()
     if (button) button.onClick()
@@ -3539,6 +3548,7 @@ function updateDiscordText(dt, hovering) {
 // 11. HEAD CONTROLS
 // =====================================================================
 document.addEventListener('wheel', (event) => {
+    if (inChatRoom()) return
     if (!head || headPhys.mode === 'free' || headPhys.mode === 'broken') return
     const step = HEAD_SPIN_STEP + (event.shiftKey ? HEAD_SPIN_SHIFT_BONUS : 0)
     head.rotation.y += event.deltaY < 0 ? step : -step
@@ -3546,6 +3556,7 @@ document.addEventListener('wheel', (event) => {
 
 // hold middle mouse to lift the head
 document.addEventListener('mousedown', (event) => {
+    if (inChatRoom()) return
     if (event.button === 1 && head && headPhys.mode === 'rest') head.position.y = HEAD_LIFT_Y
 })
 document.addEventListener('mouseup', (event) => {
@@ -3618,6 +3629,7 @@ function writeHeadTransform() {
 
 // ---- picking it up ----
 window.addEventListener('mousedown', (event) => {
+    if (inChatRoom()) return
     if (event.button !== 0 || !head || state.leaving || state.cabinetOpen || tapeWindow.pointerInside) return
     if (headPhys.mode !== 'rest' && headPhys.mode !== 'free') return
     mouse.x = event.clientX / sizes.width * 2 - 1
@@ -4256,15 +4268,23 @@ if (CHAT_PAGE) {
         clearInterval(waitChat)
         loadGrassWorld().then(() => enterGrass()).catch((e) => { console.error('[chat page] the grass could not be shown', e); location.href = '/' })
     }, 150)
-} else {
-    // The pink door was laggy because the big grass file was only fetched and built when you clicked it. Now it is done quietly a few
-    // seconds after the room has loaded, while nothing is going on, so the door only has to swing open.
-    const waitGrass = setInterval(() => {
-        if (!loadingFinished || performance.now() < 5000) return
-        clearInterval(waitGrass)
-        const go = () => { if (!grassPromise && !state.leaving) loadGrassWorld().then(() => import('./chat.js')).catch(() => {}) }
-        if (window.requestIdleCallback) requestIdleCallback(go, { timeout: 8000 }); else setTimeout(go, 3000)
-    }, 500)
+}
+{
+    // Zero lag at the pink door: the grass is loaded and built while the loading screen is up (it is one of the loading bar's tasks).
+    // It is also drawn once right here, hidden behind the loading screen, so every shader is compiled and every picture is on the
+    // graphics card before anybody clicks anything. The chat code is fetched too.
+    loadGrassWorld()
+        .then((world) => {
+            try {
+                const enc = renderer.outputEncoding
+                renderer.outputEncoding = THREE.sRGBEncoding        // (the grass is shown like this)
+                world.update(0.016)
+                renderer.outputEncoding = enc
+            } catch (e) { console.warn('[grass] warm-up skipped', e) }
+            return import('./chat.js')
+        })
+        .catch(() => {})
+        .finally(() => grassTask.finish())
 }
 
 function updateFreeCam(dt) {

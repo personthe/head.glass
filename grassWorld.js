@@ -323,8 +323,8 @@ function buildWalkMap(ground, solids, waterBox) {
 }
 
 // =====================================================================
-export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, view }) {
-    const gltf = await gltfLoader.loadAsync(file)
+export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, view, onProgress }) {
+    const gltf = await gltfLoader.loadAsync(file, onProgress)
 
     // (your sky script, as asked)
     const sky = await new THREE.TextureLoader().loadAsync(skyFile)
