@@ -24,7 +24,7 @@ import { EffectComposer } from 'https://unpkg.com/three@0.127.0/examples/jsm/pos
 import { Pass } from 'https://unpkg.com/three@0.127.0/examples/jsm/postprocessing/Pass.js'
 import { ShaderPass } from 'https://unpkg.com/three@0.127.0/examples/jsm/postprocessing/ShaderPass.js'
 import { UnrealBloomPass } from 'https://unpkg.com/three@0.127.0/examples/jsm/postprocessing/UnrealBloomPass.js'
-import { buildCharacter } from './character3d.js'
+import { buildCharacter, WATER } from './character3d.js'
 import { addDoorSign } from './doorSign.js'
 
 export const DREAM = {
@@ -41,6 +41,12 @@ export const DREAM = {
     haze: { color: 0xe4e2ff, near: 10, far: 150 },  // soft lilac haze over the distance (the buildings are 40-60 away)
     tint: 0.75,              // how strong the dreamy colour grading is (0 = normal colours)
     vignette: 0.35,          // dark-soft edges
+    exposure: 1,             // overall brightness of everything (1 = as before)
+    highlight: 9,            // (whites squeezed from this brightness up over everything: 9 = off)
+    // the area you can walk in (the grass, the house, the fence) is darker than the background (sky, city, hills, far trees), which keeps its old brightness
+    nearExposure: 0.62,      // brightness of the near area (1 = as before)
+    nearHighlight: 0.32,     // whites in the near area are squeezed softly from this brightness up, so nothing blows out to pure white
+    nearUntil: 12, farFrom: 38,   // distance (room units) where the dimmed near area ends and the background (full brightness) begins
     drift: 0.025,            // how much the still camera floats (room units)
     grassSway: 1,            // 0 = still grass
     waterSpeed: 1,
@@ -59,7 +65,8 @@ export function lockPointer(el) {
 
 // How much the grass moves in the wind (1 = the base wind, DREAM.grassSway): the field you stand on moves only a little,
 // the far-off background grass (the BGGRASS hills behind the fence) moves more.
-export const SWAY = { field: 0.12, background: 4.5, plants: 0.4, far: 7, farPlants: 3 }   // far = the city, farPlants = how much MORE far-away trees move than the ones near you
+export const WALL_DIM = 0.85      // the white house walls / buildings are shown this much darker (1 = as baked): the dreamy glow washed them out to white
+export const SWAY = { field: 0.035, background: 0.35, plants: 0.12, far: 6, farPlants: 5 }   // far = the city, farPlants = how much MORE far-away trees move than the ones near you
 
 export const WALK = {
     eye: 1.5,                // eye height above the ground
@@ -75,7 +82,8 @@ export const WALK = {
 }
 
 // ---------- shader pieces ----------
-function swayGrass(material, uniforms, strength = 1) {
+// speed / size: how slowly and how broadly the picture drifts (small speed = slow and dreamy, small size = long soft waves)
+function swayGrass(material, uniforms, strength = 1, speed = 1, size = 1) {
     material.onBeforeCompile = (shader) => {
         shader.uniforms.uTime = uniforms.uTime
         shader.uniforms.uSway = uniforms.uSway
@@ -89,14 +97,14 @@ function swayGrass(material, uniforms, strength = 1) {
                 vec2 p = vWorldG.xz;
                 vec2 wind = normalize(vec2(0.8, 0.6));
                 float along = dot(p, wind);
-                float gust = sin(along * 0.9 - uTime * 1.3) * 0.5 + 0.5;
+                float gust = sin(along * 0.9 * ${size.toFixed(3)} - uTime * 1.3 * ${speed.toFixed(3)}) * 0.5 + 0.5;
                 gust = gust * gust;
-                float wave = sin(along * 6.0 - uTime * 3.1 + sin(p.y * 2.3 + uTime * 0.7) * 1.4)
-                           + 0.6 * sin(dot(p, vec2(-0.5, 1.2)) * 9.0 - uTime * 4.3);
+                float wave = sin(along * 6.0 * ${size.toFixed(3)} - uTime * 3.1 * ${speed.toFixed(3)} + sin(p.y * 2.3 * ${size.toFixed(3)} + uTime * 0.7 * ${speed.toFixed(3)}) * 1.4)
+                           + 0.6 * sin(dot(p, vec2(-0.5, 1.2)) * 9.0 * ${size.toFixed(3)} - uTime * 4.3 * ${speed.toFixed(3)});
                 vec2 lean = wind * (0.00035 + 0.0008 * gust) * wave * uSway * ${strength.toFixed(3)};
                 vec4 texelColor = texture2D(map, vUv + vec2(lean.x, -lean.y));
                 texelColor = mapTexelToLinear(texelColor);
-                texelColor.rgb *= 1.0 + 0.05 * gust * uSway;          // the bent grass catches more light
+                texelColor.rgb *= 1.0 + ${strength < 1 ? '0.05' : '0.0'} * gust * uSway;          // the bent grass catches more light (not on far away buildings)
                 diffuseColor *= texelColor;
             `)
     }
@@ -106,7 +114,7 @@ function swayGrass(material, uniforms, strength = 1) {
 // Which meshes are plants: by the mesh's name, or its material's / picture's name (e.g. foliage_atlas).
 const PLANT_NAME = /(plant|tuft|flower|tree|foliage|bush|leaf|leaves|blade|clover|^grass(?!mesh))/i
 const isPlant = (o) => {
-    if (o.name === 'grassmesh') return false
+    if (o.name === 'grassmesh' || o.name === 'BGGRASS') return false          // (the ground and the background hills use the "grassbaked" picture, but they are not plants)
     const mats = [].concat(o.material || [])
     return PLANT_NAME.test(o.name) || mats.some((m) => m && (PLANT_NAME.test(m.name || '') || (m.map && PLANT_NAME.test(m.map.name || ''))))
 }
@@ -199,8 +207,8 @@ function swayPlant(mesh, uniforms, walkMap) {
                     #endif
                     vec2 wind = normalize(vec2(0.8, 0.6));
                     float along = dot(wp.xz, wind);
-                    float gust = sin(along * 0.9 - uTime * 1.3) * 0.5 + 0.5;
-                    float wave = sin(along * 6.0 - uTime * 3.1 + sin(wp.z * 2.3 + uTime * 0.7) * 1.4) + 0.6 * sin(dot(wp.xz, vec2(-0.5, 1.2)) * 9.0 - uTime * 4.3);
+                    float gust = sin(along * 0.5 - uTime * 0.4) * 0.5 + 0.5;          // slow and dreamy
+                    float wave = sin(along * 1.6 - uTime * 0.7 + sin(wp.z * 0.9 + uTime * 0.25) * 1.4) + 0.6 * sin(dot(wp.xz, vec2(-0.5, 1.2)) * 2.2 - uTime * 0.9);
                     float farther = 1.0 + ${(SWAY.farPlants).toFixed(2)} * smoothstep(7.0, 24.0, distance(wp.xz, uFieldC));      // trees far away move (flow) more than the plants round you
                     transformed.xz += wind * (0.02 + 0.05 * gust * gust) * wave * aSway * uSway * ${SWAY.plants.toFixed(3)} * farther;`)
         }
@@ -304,10 +312,10 @@ function rippleWater(material, uniforms) {
 
 // the final look: soft dreamy colour, soft edges, then the colours are made ready for the screen
 const DreamShader = {
-    uniforms: { tDiffuse: { value: null }, uTint: { value: DREAM.tint }, uVignette: { value: DREAM.vignette }, uTime: { value: 0 } },
+    uniforms: { tDiffuse: { value: null }, uTint: { value: DREAM.tint }, uVignette: { value: DREAM.vignette }, uTime: { value: 0 }, uExpo: { value: DREAM.exposure }, uKnee: { value: DREAM.highlight } },
     vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
     fragmentShader: `
-        uniform sampler2D tDiffuse; uniform float uTint; uniform float uVignette; uniform float uTime;
+        uniform sampler2D tDiffuse; uniform float uTint; uniform float uVignette; uniform float uTime; uniform float uExpo; uniform float uKnee;
         varying vec2 vUv;
         vec3 toScreen(vec3 c) { return mix(pow(c, vec3(0.41666)) * 1.055 - vec3(0.055), c * 12.92, vec3(lessThanEqual(c, vec3(0.0031308)))); }
         void main() {
@@ -325,6 +333,10 @@ const DreamShader = {
             c = mix(c, graded, uTint);
             float v = smoothstep(0.85, 0.25, length(d * vec2(1.1, 1.0)));
             c *= mix(1.0 - uVignette, 1.0, v);
+            // brightness: a little darker overall, and whites are rolled off softly instead of burning out
+            c *= uExpo;
+            float peak = max(c.r, max(c.g, c.b));
+            if (peak > uKnee) c *= (uKnee + (peak - uKnee) / (1.0 + (peak - uKnee) * 2.5)) / peak;
             gl_FragColor = vec4(toScreen(max(c, 0.0)), 1.0);
         }`,
 }
@@ -343,12 +355,13 @@ function SmearPass(scene, camera) {
         near: { value: camera.near }, far: { value: camera.far },
         dampNear: { value: 0.2 }, dampFar: { value: 0.85 }, from: { value: 6 }, to: { value: 60 },
         blur: { value: 2.5 }, texel: { value: new THREE.Vector2(1, 1) },
+        nearExpo: { value: 1 }, nearKnee: { value: 9 }, nearUntil: { value: 12 }, farFrom: { value: 38 },
     }
     this.quad = new Pass.FullScreenQuad(new THREE.ShaderMaterial({
         uniforms: this.uniforms,
         vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
         fragmentShader: `
-            uniform sampler2D tScene, tDepth, tOld; uniform float near, far, dampNear, dampFar, from, to, blur; uniform vec2 texel;
+            uniform sampler2D tScene, tDepth, tOld; uniform float near, far, dampNear, dampFar, from, to, blur, nearExpo, nearKnee, nearUntil, farFrom; uniform vec2 texel;
             varying vec2 vUv;
             float distanceAt(vec2 uv) { float z = texture2D(tDepth, uv).x * 2.0 - 1.0; return 2.0 * near * far / (far + near - z * (far - near)); }
             void main() {
@@ -358,6 +371,13 @@ function SmearPass(scene, camera) {
                     vec2 o = texel * blur * f;
                     c = c * 0.4 + 0.15 * (texture2D(tScene, vUv + vec2(o.x, 0.0)) + texture2D(tScene, vUv - vec2(o.x, 0.0))
                                         + texture2D(tScene, vUv + vec2(0.0, o.y)) + texture2D(tScene, vUv - vec2(0.0, o.y)));
+                }
+                {   // the area you walk in is dimmer (and its whites are squeezed softly); the background keeps its brightness
+                    float g = smoothstep(nearUntil, farFrom, distanceAt(vUv));
+                    vec3 d = c.rgb * nearExpo;
+                    float peak = max(d.r, max(d.g, d.b));
+                    if (peak > nearKnee) d *= (nearKnee + (peak - nearKnee) / (1.0 + (peak - nearKnee) * 2.5)) / peak;
+                    c.rgb = mix(d, c.rgb, g);
                 }
                 gl_FragColor = mix(c, texture2D(tOld, vUv), mix(dampNear, dampFar, f));
             }`,
@@ -528,17 +548,32 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
             transparent: m.transparent, opacity: m.opacity, alphaTest: m.alphaTest || 0, side: m.side,
         })
         o.material = Array.isArray(o.material) ? o.material.map(flat) : flat(o.material)
-        if (o.name === 'grassmesh') { ground = o; swayGrass(o.material, uniforms, SWAY.field) }
-        else if (o.name === 'BGGRASS') { backdrop = o; swayGrass(o.material, uniforms, SWAY.background) }
-        else if (o.name === 'water') { water = o; rippleWater(o.material, uniforms) }
+        if (o.name === 'grassmesh') { ground = o; swayGrass(o.material, uniforms, SWAY.field, 0.3, 0.6) }
+        else if (o.name === 'BGGRASS') { backdrop = o; swayGrass(o.material, uniforms, SWAY.background, 0.3, 0.3) }
+        else if (o.name === 'water') { water = o; rippleWater(o.material, uniforms); o.renderOrder = -2 }      // (the water is always drawn before the characters)
+        else if (/^Far(Mountains|City|Clouds|Haze)$/.test(o.name)) {
+            // the far away rings (scripts/far_backdrop/blender_far_backdrop.py): flat pictures, no collision. Mountains / city are cut out (hard alpha),
+            // the clouds are soft; none of them is fogged (their pictures are already hazy)
+            const cloud = o.name === 'FarClouds' || o.name === 'FarHaze'
+            for (const m of [].concat(o.material)) {
+                m.side = THREE.DoubleSide; m.fog = false
+                m.transparent = cloud; m.depthWrite = !cloud; m.alphaTest = cloud ? 0.02 : 0.35
+                m.needsUpdate = true
+            }
+            if (o.name === 'FarHaze') o.renderOrder = -5
+            o.frustumCulled = false
+        }
         else if (isPlant(o)) { plants.push(o); for (const m of [].concat(o.material)) flatPlant(m) }
-        else if (/^(wall|buildings|Door|fen[cs]e)/i.test(o.name)) { solids.push(o); if (/^buildings/i.test(o.name)) swayGrass(o.material, uniforms, SWAY.far); if (/^fen[cs]e/i.test(o.name)) fence = o }   // (the fence is spelled "fense" in the model)
+        else if (/^(wall|buildings|Door|fen[cs]e)/i.test(o.name)) { solids.push(o); for (const m of [].concat(o.material)) if (m.color) { if (m.name === 'wall') m.color.multiplyScalar(WALL_DIM) }      // (only the wall's own picture is dimmed, not the door)
+            if (/^buildings/i.test(o.name)) swayGrass(o.material, uniforms, SWAY.far, 0.25, 0.2)
+            if (/^fen[cs]e/i.test(o.name)) fence = o }   // (the fence is spelled "fense" in the model)
     })
     scene.add(gltf.scene)
     scene.updateMatrixWorld(true)
     if (fence && backdrop) { try { lowerHillsAtFence(backdrop, fence) } catch (e) { console.warn('[grass] hills at the fence', e) } }
     if (fence) for (const plant of plants) { try { cullPlantsAtFence(plant, fence) } catch (e) { console.warn('[grass] plants at the fence', e) } }
     const waterBox = water ? new THREE.Box3().setFromObject(water) : null      // the pond (you can wade into it)
+    if (waterBox) { WATER.top.value = waterBox.max.y; WATER.box.value.set(waterBox.min.x, waterBox.min.z, waterBox.max.x, waterBox.max.z) }
     if (ground) { const gb = new THREE.Box3().setFromObject(ground); uniforms.uFieldC.value.set((gb.min.x + gb.max.x) / 2, (gb.min.z + gb.max.z) / 2) }
     const walkMap = ground ? buildWalkMap(ground, solids, waterBox) : null
     for (const plant of plants) swayPlant(plant, uniforms, walkMap)      // (plants never block walking: they are not in `solids`)
@@ -637,7 +672,7 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
         let peer = peers.get(name)
         if (!p) { if (peer) { dropBubble(peer); scene.remove(peer.group); peers.delete(name) } return }
         if (!peer) { peer = makePeer(name, colour || '#f08a00'); peers.set(name, peer); if (peerSkins.has(name)) dressPeer(peer, peerSkins.get(name)) }
-        peer.target.set(p[0], p[1], p[2]); peer.targetYaw = p[3]
+        peer.target.set(p[0], p[1], p[2]); peer.targetYaw = p[3]; peer.emote = p[4] | 0
         if (peer.fresh) { peer.group.position.copy(peer.target); peer.yaw = p[3]; peer.fresh = false }
     }
     function renamePeer(from, to) {
@@ -671,7 +706,7 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
             peer.group.rotation.y = peer.yaw
             const speed = before.distanceTo(peer.group.position) / Math.max(dt, 1e-3)
             const floor = walkMap ? walkMap.heightAt(peer.group.position.x, peer.group.position.z) : peer.group.position.y
-            if (peer.model) peer.model.update(dt, { speed, airborne: peer.group.position.y > floor + 0.08 })
+            if (peer.model) peer.model.update(dt, { speed, airborne: peer.group.position.y > floor + 0.08, emote: peer.emote || 0 })
         }
     }
     // ---------- speech bubbles over people (their drawing, with a tail that always points at them) ----------
@@ -816,7 +851,8 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
         if (!walk.on) { if (lastSentPos) { lastSentPos = null; api.onLocalPos(null) } return }
         const now = performance.now()
         const p = [walk.pos.x, walk.pos.y, walk.pos.z, walk.yaw]
-        const moved = !lastSentPos || p.some((v, i) => Math.abs(v - lastSentPos[i]) > 0.004)
+        if (walk.emote) p.push(walk.emote)                                  // (sitting / lying / dancing, so the others see it too)
+        const moved = !lastSentPos || p.length !== lastSentPos.length || p.some((v, i) => Math.abs(v - lastSentPos[i]) > 0.004)
         if (force || (now - lastSent > 90 && moved) || now - lastSent > 2000) { lastSent = now; lastSentPos = p; api.onLocalPos(p) }
     }
 
@@ -836,7 +872,7 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
 
     // ---------- walking (the glasshead cheat) ----------
     const ui = (hidden) => { if (api.onUi) api.onUi(hidden) }
-    const walk = { front: false, frontK: 0, third: false, orbiting: false, orbitYaw: 0, orbitPitch: 0, view: 0, on: false, yaw: 0, pitch: 0, pos: new THREE.Vector3(), vy: 0, vx: 0, vz: 0, onGround: true, keys: new Set(), back: 0, eye: WALK.eye }
+    const walk = { emote: 0, front: false, frontK: 0, third: false, orbiting: false, orbitYaw: 0, orbitPitch: 0, view: 0, on: false, yaw: 0, pitch: 0, pos: new THREE.Vector3(), vy: 0, vx: 0, vz: 0, onGround: true, keys: new Set(), back: 0, eye: WALK.eye }
     const canvas = renderer.domElement
     const typing = (e) => { const t = e.composedPath ? e.composedPath()[0] : e.target; return t && (t.isContentEditable || /^(input|textarea|select)$/i.test(t.tagName || '')) }
 
@@ -863,6 +899,7 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
     function stopWalk() {
         if (!walk.on) return
         walk.on = false
+        walk.emote = 0
         walk.orbiting = false
         if (myModel) myModel.group.visible = false
         walk.paused = false
@@ -910,6 +947,13 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
             return
         }
         if (walk.paused || performance.now() < walk.ignoreUntil) return
+        // Z = sit on the floor, X = lie down, C = dance (the same key again, or any movement key, stops it)
+        if (plain && !e.repeat && (e.code === 'KeyZ' || e.code === 'KeyX' || e.code === 'KeyC')) {
+            const n = e.code === 'KeyZ' ? 1 : e.code === 'KeyX' ? 2 : 3
+            walk.emote = walk.emote === n ? 0 : n
+            walk.keys.clear(); walk.vx = walk.vz = 0
+            e.preventDefault(); return
+        }
         // T or / = open the chat, the same as Enter (they only open it: sending is still Enter / SEND)
         if ((e.key === 'Enter' || (plain && (e.code === 'KeyT' || e.code === 'Slash'))) && api.onChatKey) {          // Enter: stop, show the windows and start typing (Enter again sends and walks on)
             e.preventDefault()
@@ -920,9 +964,13 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
         if (WALK_KEYS.includes(e.code)) { walk.keys.add(e.code); e.preventDefault() }
     }
     const onKeyUp = (e) => walk.keys.delete(e.code)
+    let blurAt = -1e9
+    window.addEventListener('blur', () => { blurAt = performance.now() })
     const onLock = () => {
         const locked = document.pointerLockElement === canvas
-        if (walk.on && !locked && walk.hadLock && !walk.pausing && !walk.paused) stopWalk()   // Esc releases the mouse = back to the still view
+        // the Windows key (or alt-tab, a popup...) also lets go of the mouse, but only Esc should leave: when the window lost focus we stay in
+        const focusLost = !document.hasFocus() || performance.now() - blurAt < 800
+        if (walk.on && !locked && walk.hadLock && !walk.pausing && !walk.paused && !focusLost) stopWalk()   // Esc releases the mouse = back to the still view
         if (!locked) walk.pausing = false
         walk.hadLock = locked
     }
@@ -941,7 +989,7 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
             else if (e.target === canvas) resumeWalk()
             return
         }
-        if (!walk.paused && e.target === canvas && document.pointerLockElement !== canvas) walk.dragging = true
+        if (!walk.paused && e.target === canvas && document.pointerLockElement !== canvas) { walk.dragging = true; if (e.button === 0 && document.hasFocus()) lockPointer(canvas) }      // (a click takes the mouse back after the Windows key let it go)
     }
     canvas.addEventListener('contextmenu', (e) => { if (walk.on) e.preventDefault() })
     const onUp = (e) => {
@@ -965,7 +1013,11 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
     document.addEventListener('pointerlockchange', onLock)
 
     function stepWalk(dt) {
-        const k = walk.keys
+        let k = walk.keys
+        if (walk.emote) {      // sitting / lying / dancing lasts until you move (or jump)
+            if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].some((c) => k.has(c))) walk.emote = 0
+            else k = new Set()
+        }
         let fwd = 0, side = 0
         if (k.has('KeyW') || k.has('ArrowUp')) fwd += 1
         if (k.has('KeyS') || k.has('ArrowDown')) fwd -= 1
@@ -996,7 +1048,8 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
         if (!Number.isNaN(floor) && p.y <= floor) { p.y = floor; walk.vy = 0; walk.onGround = true } else walk.onGround = false
 
         // your eyes are as high as your drawn character's eyes (longer legs / body = taller)
-        walk.eye += ((myModel ? myModel.eye : WALK.eye) - walk.eye) * Math.min(1, 2.5 * dt)
+        const pose = myModel && myModel.pose ? myModel.pose : { sit: 0, lay: 0 }
+        walk.eye += ((myModel ? myModel.eye : WALK.eye) * (1 - 0.5 * pose.sit - 0.72 * pose.lay) - walk.eye) * Math.min(1, 4 * dt)         // your eyes come down when you sit / lie
         placeWalkCamera(dt)
     }
 
@@ -1023,7 +1076,8 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
         if (walk.view > 0.002) {
             fpQuat.copy(camera.quaternion)
             const height = myModel ? myModel.height : 1.7
-            aimAt.set(p.x, p.y + height * 0.8, p.z)
+            const lowered = myModel && myModel.pose ? 1 - 0.5 * myModel.pose.sit - 0.7 * myModel.pose.lay : 1
+            aimAt.set(p.x, p.y + height * 0.8 * lowered, p.z)
             const yaw = walk.yaw + walk.orbitYaw + Math.PI * walk.frontK
             const pitch = THREE.MathUtils.clamp(-walk.pitch * 0.5 + 0.22 + walk.orbitPitch, -0.4, 1.3)
             // the camera comes in closer when a wall / building / door is between you and it (so it never ends up inside one)
@@ -1042,7 +1096,7 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
             myModel.group.visible = walk.view > 0.35
             myModel.group.position.copy(p)
             myModel.group.rotation.y = walk.yaw
-            myModel.update(dt, { speed: Math.hypot(walk.vx, walk.vz), airborne: !walk.onGround })
+            myModel.update(dt, { speed: Math.hypot(walk.vx, walk.vz), airborne: !walk.onGround, emote: walk.emote })
         }
     }
 
@@ -1191,9 +1245,10 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
         const keep = 1 - 0.95 * lastLook.ghostCut
         smear.uniforms.dampNear.value = (walking ? DREAM.walkSmearNear : DREAM.smearNear) * keep
         smear.uniforms.dampFar.value = (walking ? DREAM.walkSmearFar : DREAM.smearFar) * keep
+        smear.uniforms.nearExpo.value = DREAM.nearExposure; smear.uniforms.nearKnee.value = DREAM.nearHighlight; smear.uniforms.nearUntil.value = DREAM.nearUntil; smear.uniforms.farFrom.value = DREAM.farFrom
         smear.uniforms.from.value = DREAM.smearFrom; smear.uniforms.to.value = DREAM.smearTo; smear.uniforms.blur.value = DREAM.farBlur
         bloom.strength = DREAM.glow; bloom.radius = DREAM.glowSize; bloom.threshold = DREAM.glowFrom
-        dream.uniforms.uTint.value = DREAM.tint; dream.uniforms.uVignette.value = DREAM.vignette; dream.uniforms.uTime.value = time
+        dream.uniforms.uTint.value = DREAM.tint; dream.uniforms.uVignette.value = DREAM.vignette; dream.uniforms.uTime.value = time; dream.uniforms.uExpo.value = DREAM.exposure; dream.uniforms.uKnee.value = DREAM.highlight
         uniforms.uSway.value = DREAM.grassSway; uniforms.uWaterSpeed.value = DREAM.waterSpeed
         composer.render(dt)
         if (api.afterFrame) api.afterFrame()
@@ -1206,6 +1261,7 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
     api.walking = () => walk.on       // (true while you walk about, also while the windows are up)
     api.showFront = (on) => { walk.front = !!on }
     api.resumeWalk = () => { if (walk.on && walk.paused) resumeWalk() }
+    api.pauseWalk = () => { if (walk.on && !walk.paused) pauseWalk() }
     api.update = update; api.startWalk = startWalk; api.stopWalk = stopWalk; api.scene = scene; api.camera = camera; api.walkMap = walkMap; api._walk = walk; api.exitDoor = exitDoor
     Object.defineProperty(api, 'walking', { get: () => walk.on })
     return api

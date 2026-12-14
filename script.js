@@ -2998,7 +2998,7 @@ function startChat() {
     import('./chat.js').then((m) => {
         const chat = m.startChatWindows({
             url: chatServerUrl(),
-            onHome: () => { if (walkPref.get() || (grassWorld && grassWorld.walking && grassWorld.walking())) carryWalk.set(); location.href = '/' },                       // HOME = back to the room
+            onHome: () => { walkPref.set(false); location.href = '/' },                       // HOME = back to the room, never walking (only the door carries first person through)
             onPeer: (name, colour, p) => grassWorld && grassWorld.setPeer(name, colour, p),   // other people walking on the grass
             onPeerRename: (from, to) => grassWorld && grassWorld.renamePeer(from, to),
             onPeersReset: () => grassWorld && grassWorld.clearPeers(),
@@ -3023,7 +3023,7 @@ function startChat() {
                 try { localStorage.setItem('gh-chat-character-on', '1') } catch (e) {}
                 chat.unlockCharacter()
                 grassWorld.startWalk()
-                grabMouseOnFirstInput(() => true)
+                grassWorld.pauseWalk && grassWorld.pauseWalk()                           // arriving: the windows are open and you cannot move until you right-click once (that closes them and lets you walk)
             }
         }
     }).catch((e) => console.error('[chat] could not start', e))
@@ -3934,6 +3934,8 @@ const FREE_CAM = {
     fov: 70,              // wide, normal FPS field of view (the room camera is a tight 35)
     // where you appear: in front of the pedestal, looking at the head
     spawn: { x: 0, z: 1.15, yaw: 0, pitch: 0.18 },
+    // where you appear when you walk through the grass door in first person: left of the pedestal, looking along the room at the cassette shelf
+    doorSpawn: { x: -1.6, z: 0, yaw: -Math.PI / 2, pitch: 0.05 },
     eyeHeight: 1.15,      // standing eye height above the floor (room units; the pedestal is 1.2 tall)
     crouchEyeHeight: 0.62,
     radius: 0.17,         // width of the pill-shaped body
@@ -3983,7 +3985,7 @@ function freeCamTyping(target) {
     return target && (target.isContentEditable || /^(input|textarea|select)$/i.test(target.tagName || ''))
 }
 
-function enterFreeCam() {
+function enterFreeCam(spawn = FREE_CAM.spawn) {
     if (freeCam.active) return
     walkPref.set(true)
     if (state.cabinetOpen) closeCabinet()   // leave the cabinet close-up first
@@ -4002,14 +4004,14 @@ function enterFreeCam() {
     hoverCamera.reset()
 
     // appear in front of the pedestal, looking at the head
-    freeCam.pos.set(FREE_CAM.spawn.x, FREE_ROOM.floorY, FREE_CAM.spawn.z)
+    freeCam.pos.set(spawn.x, FREE_ROOM.floorY, spawn.z)
     freeCam.vx = freeCam.vy = freeCam.vz = 0
     freeCam.onGround = true
     freeCam.eye = FREE_CAM.eyeHeight
     freeCam.jumpHeld = false
     freeCam.ignoreKeysUntil = performance.now() + 80   // the last letter of the code word must not start you walking
-    freeCam.yaw = FREE_CAM.spawn.yaw
-    freeCam.pitch = FREE_CAM.spawn.pitch
+    freeCam.yaw = spawn.yaw
+    freeCam.pitch = spawn.pitch
     camera.rotation.order = 'YXZ'
     camera.position.set(freeCam.pos.x, freeCam.pos.y + freeCam.eye, freeCam.pos.z)
     camera.fov = FREE_CAM.fov
@@ -4113,8 +4115,15 @@ window.addEventListener('keyup', (event) => { freeCam.keys.delete(event.code) },
 window.addEventListener('blur', () => freeCam.keys.clear())
 
 // pressing Esc releases the mouse capture (the browser eats that key), which also means "go back"
+let freeBlurAt = -1e9
+window.addEventListener('blur', () => { freeBlurAt = performance.now() })
+// a click on the picture takes the mouse back (the Windows key / alt-tab lets go of it without leaving)
+window.addEventListener('mousedown', (event) => {
+    if (freeCam.active && !document.pointerLockElement && event.button === 0 && event.target === canvas && document.hasFocus()) lockLookPointer()
+})
 document.addEventListener('pointerlockchange', () => {
-    if (freeCam.active && !document.pointerLockElement && freeCam.lockWasOn) { walkPref.set(false); exitFreeCam() }
+    const focusLost = !document.hasFocus() || performance.now() - freeBlurAt < 800      // Windows key, alt-tab...: stay in; only Esc leaves
+    if (freeCam.active && !document.pointerLockElement && freeCam.lockWasOn && !focusLost) { walkPref.set(false); exitFreeCam() }
     freeCam.lockWasOn = Boolean(document.pointerLockElement)
 })
 
@@ -4257,13 +4266,15 @@ window.addEventListener('popstate', () => location.reload())     // Back from /c
 const carriedWalk = carryWalk.take()
 if (carriedWalk && CHAT_PAGE) carryIntoGrass = true
 else if (carriedWalk) {
-    // back home from the grass: start walking in the room once it has loaded
-    const wait = setInterval(() => {
-        if (!loadingFinished || performance.now() < 2500) return
+    // back home from the grass: the first person camera is in place from the very first frame (so the room's ordinary camera never flashes by),
+    // the mouse is captured by the first click
+    try { enterFreeCam(FREE_CAM.doorSpawn) } catch (e) { console.warn('[room] could not start first person right away', e) }
+    grabMouseOnFirstInput(() => freeCam.active)
+    const wait = setInterval(() => {       // (if that did not work yet, once everything has loaded)
+        if (freeCam.active) return clearInterval(wait)
+        if (!loadingFinished) return
         clearInterval(wait)
-        enterFreeCam()
-        // (the browser only lets a page capture the mouse after a click: the first click does it)
-        grabMouseOnFirstInput(() => freeCam.active)
+        enterFreeCam(FREE_CAM.doorSpawn)
     }, 200)
 }
 

@@ -15,6 +15,35 @@ import { PART_SIZES, DEFAULT_CHARACTER, HAIR_OFFSET, OLD_HAIR_SIZE } from './cha
 // the pictures are shown a little darker than drawn: the dreamy glow on the grass would wash pale colours out to white otherwise
 const SHADE = 0xb4b4b4
 
+// ---- standing in water ----
+// Every part of a character is a see-through picture, and the pond's surface is see-through too: the order they were drawn in
+// depended on distance, so some parts (hair, legs) were covered by the water and others were not. Now the water is always drawn first
+// and every part tints itself the same way below the water line (grassWorld fills in these numbers once the pond is known).
+export const WATER = {
+    top: { value: -1e9 },                                   // height of the water surface
+    box: { value: new THREE.Vector4(1e9, 1e9, -1e9, -1e9) },    // the pond: min x, min z, max x, max z
+    tint: { value: new THREE.Color(0x3340d0) },
+}
+function underwater(material) {
+    material.onBeforeCompile = (shader) => {
+        shader.uniforms.uWTop = WATER.top; shader.uniforms.uWBox = WATER.box; shader.uniforms.uWTint = WATER.tint
+        shader.vertexShader = shader.vertexShader
+            .replace('#include <common>', '#include <common>\nvarying vec3 vWorldC;')
+            .replace('#include <project_vertex>', '#include <project_vertex>\nvWorldC = (modelMatrix * vec4(transformed, 1.0)).xyz;')
+        shader.fragmentShader = shader.fragmentShader
+            .replace('#include <common>', '#include <common>\nvarying vec3 vWorldC;\nuniform float uWTop;\nuniform vec4 uWBox;\nuniform vec3 uWTint;')
+            .replace('#include <alphatest_fragment>', `#include <alphatest_fragment>
+                {
+                    float depthBelow = uWTop - vWorldC.y;
+                    float inPond = step(uWBox.x, vWorldC.x) * step(vWorldC.x, uWBox.z) * step(uWBox.y, vWorldC.z) * step(vWorldC.z, uWBox.w);
+                    float k = inPond * smoothstep(0.0, 0.05, depthBelow) * clamp(0.4 + depthBelow * 1.1, 0.4, 0.75);
+                    diffuseColor.rgb = mix(diffuseColor.rgb, uWTint, k);
+                    diffuseColor.a *= 1.0 - 0.3 * k;
+                }`)
+    }
+    return material
+}
+
 export const PX = 0.019                 // room units per little pixel of a drawing (the default man is about 1.65 tall)
 export { DEFAULT_CHARACTER }
 
@@ -68,6 +97,7 @@ function ditherJoint(material, joint) {
         uBehindInv: { value: new THREE.Matrix4() },
         uBehindSize: { value: new THREE.Vector2(1, 1) },
     }
+    const waterHook = material.onBeforeCompile          // (the water tint set up in sidePlane / the hair: keep it, this part adds to it)
     material.onBeforeCompile = (shader) => {
         Object.assign(shader.uniforms, u)
         shader.vertexShader = 'varying vec3 vJointWorld;\n' + shader.vertexShader.replace('#include <project_vertex>',
@@ -93,6 +123,7 @@ function ditherJoint(material, joint) {
                     if (behind > 0.5 && keep < jointBayer(gl_FragCoord.xy / ${DITHER_DOT.toFixed(1)})) discard;
                 }
             }`)
+        if (waterHook) waterHook(shader)
     }
     const tmp = new THREE.Vector3()
     return function update() {           // before the mesh draws: where the joint and the part behind are right now
@@ -116,7 +147,7 @@ function texture(image) {
 // depth = how far in front of the body this part sits (arms in front, legs tucked behind), order = drawing order (soft edges blend over what is behind)
 function sidePlane(image, size, ax, ay, back, depth = 0.002, fade = null, order = 0) {
     const [w, h] = size
-    const material = new THREE.MeshBasicMaterial({ map: texture(fadedCopy(image, size, fade)), color: SHADE, transparent: true, alphaTest: 0.04, side: THREE.FrontSide })
+    const material = underwater(new THREE.MeshBasicMaterial({ map: texture(fadedCopy(image, size, fade)), color: SHADE, transparent: true, alphaTest: 0.04, side: THREE.FrontSide }))
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w * PX, h * PX), material)
     mesh.renderOrder = order
     // a picture's x runs left to right as you look at it. The front side is seen from in front (it is turned round),
@@ -152,7 +183,7 @@ function hairRibbon(image, chain, ax, ay, back) {
     }
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage))
     g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setIndex(index)
-    const material = new THREE.MeshBasicMaterial({ map: texture(fadedCopy(image, [W, H], null)), color: SHADE, transparent: true, alphaTest: 0.04, side: THREE.FrontSide })
+    const material = underwater(new THREE.MeshBasicMaterial({ map: texture(fadedCopy(image, [W, H], null)), color: SHADE, transparent: true, alphaTest: 0.04, side: THREE.FrontSide }))
     const mesh = new THREE.Mesh(g, material)
     mesh.renderOrder = 4; mesh.frustumCulled = false
     // the back is seen from behind (x runs left to right), the front from in front (x is mirrored)
@@ -327,6 +358,7 @@ export async function buildCharacter(skin) {
     const height = (legLen + torsoH + headH - 2) * PX
     const eye = hipY + (torsoH - 1) * PX + headH * 0.55 * PX
     let phase = 0, t = 0, air = 0, move = 0
+    const pose = { sit: 0, lay: 0, dance: 0 }          // how far into each pose the figure is (0-1), eased in and out
     // hair bounce: a little spring that the head's ups and downs set going
     const hair = { y: 0, vy: 0, lastY: 0, lastV: 0, sway: 0 }
     // how the whole figure moves through the world (and turns: the camera turns the player): the hair is thrown about by it
@@ -364,6 +396,40 @@ export async function buildCharacter(skin) {
         pivots.legR.rotation.z = air * 0.18; pivots.legL.rotation.z = -air * 0.18
         body.position.y = Math.abs(Math.sin(phase)) * 0.03 * move + Math.sin(t * 2) * 0.006 * (1 - move)   // bounce while walking, breathe while standing
         pivots.head.rotation.z = Math.sin(t * 1.3) * 0.02 * (1 - move)
+        // ---- poses: Z sit on the floor, X lie down, C dance (the walk / breathing above is blended out as a pose blends in) ----
+        {
+            const want = state.emote || 0, k = Math.min(1, dt * 7)
+            pose.sit += ((want === 1 ? 1 : 0) - pose.sit) * k
+            pose.lay += ((want === 2 ? 1 : 0) - pose.lay) * k
+            pose.dance += ((want === 3 ? 1 : 0) - pose.dance) * k
+            const any = Math.max(pose.sit, pose.lay, pose.dance)
+            if (any > 0.002) {
+                const mix = (a, b, w) => a + (b - a) * w
+                // sitting: hips down to the floor, legs straight out in front, arms resting
+                const drop = Math.max(0, hipY - 0.11)
+                body.position.y = mix(body.position.y, -drop, pose.sit)
+                pivots.legR.rotation.x = mix(pivots.legR.rotation.x, 1.5, pose.sit); pivots.legL.rotation.x = mix(pivots.legL.rotation.x, 1.5, pose.sit)
+                pivots.legR.rotation.z = mix(pivots.legR.rotation.z, 0.12, pose.sit); pivots.legL.rotation.z = mix(pivots.legL.rotation.z, -0.12, pose.sit)
+                for (const k2 of ['armR', 'armL']) { const a = pivots[k2]; a.swing.rotation.x = mix(a.swing.rotation.x, -0.5, pose.sit); a.down.rotation.z = mix(a.down.rotation.z, -a.dir * 1.0, pose.sit) }
+                // lying: the whole body tips over onto its back, head towards the back, centred on where you are
+                body.rotation.x = pose.lay * (Math.PI / 2)
+                body.position.z = -height * 0.5 * pose.lay
+                body.position.y += 0.035 * pose.lay
+                for (const k2 of ['armR', 'armL']) { const a = pivots[k2]; a.down.rotation.z = mix(a.down.rotation.z, -a.dir * 1.35, pose.lay) }
+                // dancing: bouncing on the beat, hips swaying, arms up and swinging, little steps
+                const beat = t * 7.5, d = pose.dance
+                body.position.y += (Math.abs(Math.sin(beat)) * 0.07 + 0.02) * d
+                body.rotation.y = Math.sin(beat * 0.5) * 0.45 * d
+                body.rotation.z = Math.sin(beat * 0.5 + 1) * 0.1 * d
+                pivots.legR.rotation.x = mix(pivots.legR.rotation.x, Math.sin(beat) * 0.55, d); pivots.legL.rotation.x = mix(pivots.legL.rotation.x, -Math.sin(beat) * 0.55, d)
+                for (const k2 of ['armR', 'armL']) {
+                    const a = pivots[k2], side = k2 === 'armR' ? 1 : -1
+                    a.down.rotation.z = mix(a.down.rotation.z, -a.dir * (2.5 + Math.sin(beat + side) * 0.35), d)       // up in the air
+                    a.swing.rotation.x = mix(a.swing.rotation.x, Math.sin(beat * 0.5 + side * 1.6) * 0.7, d)
+                }
+                pivots.head.rotation.z += Math.sin(beat * 0.5) * 0.14 * d
+            } else { body.rotation.x = 0; body.rotation.y = 0; body.rotation.z = 0; body.position.z = 0 }
+        }
         if (dt > 0) {
             const y = body.position.y + air * 0.02
             const v = (y - hair.lastY) / dt, a = THREE.MathUtils.clamp((v - hair.lastV) / dt, -40, 40)
@@ -381,5 +447,5 @@ export async function buildCharacter(skin) {
         for (const r of ribbons) r.shape(hair)
     }
     update(0)
-    return { group, height, eye, update }
+    return { group, height, eye, update, pose }
 }
