@@ -46,6 +46,11 @@ function underwater(material) {
 
 export const PX = 0.019                 // room units per little pixel of a drawing (the default man is about 1.65 tall)
 export { DEFAULT_CHARACTER }
+// the dances (hold C in the grass to choose). Emote 3 = the first one; the others are 10 + their number (so the old "3 = dancing" still means the first dance)
+export const DANCES = ['Groove', 'Wave', 'Robot', 'Disco', 'Jacks', 'Spin', 'Flail', 'Hype', 'Sway']
+export const danceEmote = (i) => (i <= 0 ? 3 : 10 + i)
+export const danceIndex = (emote) => (emote >= 10 ? Math.min(DANCES.length - 1, emote - 10) : 0)
+export const isDanceEmote = (emote) => emote === 3 || (emote >= 10 && emote < 10 + DANCES.length)
 
 const loadImage = (url) => new Promise((resolve) => {
     if (!url) return resolve(null)
@@ -306,9 +311,25 @@ export async function buildCharacter(skin) {
         }
     }
     // legs hang from the hips (ink top at the hip)
+    // each leg is two pictures (thigh and shin) joined at a knee that sits half way down the drawn leg, so it can bend when you crouch
+    const legInk = Math.max(fb('legR') ? fb('legR').h : 0, fb('legL') ? fb('legL').h : 0)
+    const kneeDown = legInk >= 6 ? Math.round(legInk / 2) : 0                  // how many little pixels below the hip the knee is (0 = a leg too small to bend)
     for (const [p, x] of [['legR', hipX], ['legL', -hipX]]) {
         const pivot = new THREE.Group(); pivot.position.set(x, hipY, 0); body.add(pivot); pivots[p] = pivot
-        addPart(p, pivot, (side, b) => [(b.x0 + b.x1 + 1) / 2, b.y0])
+        if (!kneeDown) { addPart(p, pivot, (side, b) => [(b.x0 + b.x1 + 1) / 2, b.y0]); continue }
+        const knee = new THREE.Group(); knee.position.set(0, -kneeDown * PX, 0); pivot.add(knee); pivots[p + 'Knee'] = knee
+        const [pw, ph] = PART_SIZES[p]
+        for (const side of ['front', 'back']) {
+            const im = img[side][p], b = box[side][p]
+            if (!im || !b) continue
+            const K = Math.min(ph - 1, b.y0 + kneeDown)                          // the picture row where the knee is
+            const part = (y0, y1) => { const c = document.createElement('canvas'); c.width = pw; c.height = y1 - y0; c.getContext('2d').drawImage(im, 0, y0, pw, y1 - y0, 0, 0, pw, y1 - y0); return c }
+            const ax = (b.x0 + b.x1 + 1) / 2, j = JOIN[p]
+            const up = sidePlane(part(0, K), [pw, K], ax, b.y0, side === 'back', j.depth, null, j.order || 0)
+            const low = sidePlane(part(K, ph), [pw, ph - K], ax, 0, side === 'back', j.depth, null, j.order || 0)
+            pivot.add(up); knee.add(low)
+            ;(meshes[p] = meshes[p] || {})[side] = up
+        }
     }
     // the body stands on the hips (ink bottom at the hip, one pixel of overlap)
     const torso = new THREE.Group(); torso.position.set(0, hipY - PX, 0); body.add(torso); pivots.torso = torso
@@ -339,10 +360,30 @@ export async function buildCharacter(skin) {
         pivots[p] = { swing, down, dir }
         joint[p] = down                     // the arm's inner end sits on this group's origin
         // the end of the arm that touches the body: for the right arm that is the right end of its front picture, the left end from behind
-        addPart(p, down, (side, b) => {
-            const inner = (p === 'armR') === (side === 'front') ? b.x1 + 1 : b.x0
-            return [inner, (b.y0 + b.y1 + 1) / 2]
-        })
+        const armLen = Math.max(fb(p) ? fb(p).w : 0, 0), elbowOut = armLen >= 10 ? Math.round(armLen / 2) : 0     // the elbow is half way along the drawn arm
+        if (!elbowOut) {
+            addPart(p, down, (side, b) => {
+                const inner = (p === 'armR') === (side === 'front') ? b.x1 + 1 : b.x0
+                return [inner, (b.y0 + b.y1 + 1) / 2]
+            })
+            continue
+        }
+        const elbow = new THREE.Group(); elbow.position.set(dir * elbowOut * PX, 0, 0); down.add(elbow); pivots[p].elbow = elbow
+        const [aw, ah] = PART_SIZES[p], jn = JOIN[p]
+        for (const side of ['front', 'back']) {
+            const im = img[side][p], b = box[side][p]
+            if (!im || !b) continue
+            const innerRight = (p === 'armR') === (side === 'front')
+            const inner = innerRight ? b.x1 + 1 : b.x0, ey = (b.y0 + b.y1 + 1) / 2
+            const ec = Math.max(1, Math.min(aw - 1, innerRight ? inner - elbowOut : inner + elbowOut))      // the picture column where the elbow is
+            const part = (x0, x1) => { const c = document.createElement('canvas'); c.width = x1 - x0; c.height = ah; c.getContext('2d').drawImage(im, x0, 0, x1 - x0, ah, 0, 0, x1 - x0, ah); return c }
+            const upper = innerRight ? sidePlane(part(ec, aw), [aw - ec, ah], inner - ec, ey, side === 'back', jn.depth, null, jn.order || 0)
+                                     : sidePlane(part(0, ec), [ec, ah], inner, ey, side === 'back', jn.depth, null, jn.order || 0)
+            const lower = innerRight ? sidePlane(part(0, ec), [ec, ah], ec, ey, side === 'back', jn.depth, null, jn.order || 0)
+                                     : sidePlane(part(ec, aw), [aw - ec, ah], 0, ey, side === 'back', jn.depth, null, jn.order || 0)
+            down.add(upper); elbow.add(lower)
+            ;(meshes[p] = meshes[p] || {})[side] = upper
+        }
     }
 
     // dithered joints: each front part melts into the body picture on the same side
@@ -357,7 +398,64 @@ export async function buildCharacter(skin) {
 
     const height = (legLen + torsoH + headH - 2) * PX
     const eye = hipY + (torsoH - 1) * PX + headH * 0.55 * PX
-    let phase = 0, t = 0, air = 0, move = 0
+    let phase = 0, t = 0, air = 0, move = 0, crouchK = 0, dirF = 0, dirR = 0
+    const loc = { rx: 0, ry: 0, rz: 0 }               // how the body is turned / leaned by walking
+    // crouching: the thigh swings forward, the shin back, so the feet stay put and the hips come down.
+    // How far the knees bend is worked out from THIS character's legs: the hips come down by about 55% of the leg length.
+    const thigh = kneeDown * PX, shin = Math.max(0.001, (legInk - kneeDown) * PX)
+    const shinBack = (a) => Math.asin(Math.min(1, thigh * Math.sin(a) / shin))
+    const hipDrop = (a) => (thigh + shin) - (thigh * Math.cos(a) + shin * Math.cos(shinBack(a)))
+    let crouchMax = 0
+    if (kneeDown) { crouchMax = 1.45; for (let a = 0; a < 1.45; a += 0.01) if (hipDrop(a) >= 0.55 * (thigh + shin)) { crouchMax = a; break } }
+    let danceStyle = 0
+    // what each dance asks of the body at this moment: knee bend, hop, body turn / lean, head tilt, each leg (thigh forward, knee fold, thigh out) and each arm (up, elbow, swing)
+    const danceTargets = (style, t) => {
+        const beat = t * 7.5, h = beat * 0.5, cm = crouchMax, sn = Math.sin
+        const o = { bend: 0, hop: 0, ry: 0, rz: 0, hz: 0, legs: [{ th: 0, kn: 0, out: 0 }, { th: 0, kn: 0, out: 0 }], arms: [{ lam: -1.25, elb: 0, sw: 0 }, { lam: -1.25, elb: 0, sw: 0 }] }
+        for (let i = 0; i < 2; i++) {
+            const side = i === 0 ? 1 : -1, ph = i === 0 ? 0 : Math.PI, L = o.legs[i], A = o.arms[i]
+            if (style === 0) {
+                o.bend = cm * 0.35 * (0.5 + 0.5 * sn(beat * 2 - 1.57)); o.hop = Math.abs(sn(beat)) * 0.07 + 0.02; o.ry = sn(h) * 0.45; o.rz = sn(h + 1) * 0.1; o.hz = sn(h) * 0.14
+                const lift = Math.max(0, sn(h + ph)); L.th = 0.55 * lift; L.kn = 0.9 * lift
+                A.lam = 1.25 + 0.3 * sn(h + side * 1.57); A.elb = 0.15 + 0.5 * sn(beat + side * 1.6); A.sw = sn(h + side * 1.6) * 0.45
+            } else if (style === 1) {          // wave: arms waving overhead one after the other, a side-step
+                o.bend = cm * 0.2 * (0.5 + 0.5 * sn(beat * 2)); o.ry = sn(h) * 0.2; o.rz = sn(h) * 0.12; o.hz = sn(h) * 0.1
+                L.out = i === 0 ? Math.max(0, sn(h)) * 0.3 : Math.max(0, -sn(h)) * 0.3
+                A.lam = 1.3 + 0.3 * sn(beat * 0.5 + (i ? Math.PI : 0)); A.elb = 0.5 * sn(beat * 2 + side)
+            } else if (style === 2) {          // robot: stiff poses that snap on the beat
+                const k = Math.floor(t * 4.5) % 4
+                o.ry = [0, 0.5, 0, -0.5][k]; o.bend = cm * 0.12 * (k % 2); o.hz = [0, 0.2, 0, -0.2][k]
+                const lift = i === 0 ? (k === 1 ? 0.5 : 0) : (k === 3 ? 0.5 : 0); L.th = lift; L.kn = lift * 1.1
+                A.lam = (i === 0 ? [0, 0.8, 0, -0.4] : [0, -0.4, 0, 0.8])[k]; A.elb = 1.3
+            } else if (style === 3) {          // disco: one arm points to the sky, the other hand on the hip, hips swinging
+                const pt = sn(h * 0.5) > 0 ? 0 : 1
+                o.bend = cm * 0.3 * (0.5 + 0.5 * sn(beat * 2 - 1.57)); o.ry = sn(h) * 0.35; o.rz = sn(h) * 0.14; o.hz = sn(beat) * 0.08
+                L.out = 0.12; L.th = 0.25 * Math.max(0, sn(h + ph)); L.kn = 0.4 * Math.max(0, sn(h + ph))
+                if (i === pt) { A.lam = 1.1 + 0.1 * sn(beat); A.sw = 0.25 } else { A.lam = -0.7; A.elb = 1.7 }
+            } else if (style === 4) {          // jumping jacks
+                const u = 0.5 + 0.5 * sn(beat * 1.3 - 1.57)
+                o.hop = 0.09 * u; o.bend = cm * 0.15 * (1 - u); L.out = u * 0.38; A.lam = -1.25 + 2.75 * u
+            } else if (style === 5) {          // spin: turning round and round with the arms out
+                o.ry = t * 7; o.bend = cm * 0.2 * (0.5 + 0.5 * sn(beat * 2))
+                L.th = 0.35 * Math.max(0, sn(beat + ph)); L.kn = 0.6 * Math.max(0, sn(beat + ph)); L.out = 0.1
+                A.lam = 0.05 + 0.1 * sn(beat); A.elb = 0.2 * sn(beat)
+            } else if (style === 6) {          // flail: arms and legs everywhere
+                o.bend = cm * 0.3 * (0.5 + 0.5 * sn(beat * 3)); o.ry = sn(beat * 0.7) * 0.4; o.rz = sn(beat * 0.9) * 0.2; o.hz = sn(beat * 2) * 0.25
+                const f = Math.max(0, sn(beat * 1.5 + ph)); L.th = 0.6 * f; L.kn = 0.8 * f; L.out = 0.1 * sn(beat * 1.5 + ph)
+                A.lam = 1.0 + 0.9 * sn(beat * 1.9 + side * 2.1); A.elb = 0.6 + 0.6 * sn(beat * 3.1 + side); A.sw = sn(beat * 1.3 + side * 1.7) * 0.8
+            } else if (style === 7) {          // hype: both arms up, jumping
+                o.hop = 0.1 * Math.abs(sn(beat)); o.bend = cm * 0.1; o.ry = sn(h) * 0.2; o.rz = sn(beat) * 0.05
+                L.th = 0.5 * Math.abs(sn(beat)); L.kn = 0.8 * Math.abs(sn(beat)); L.out = 0.1
+                A.lam = 1.5 + 0.15 * sn(beat * 2 + side); A.elb = 0.1
+            } else {                           // sway: slow and loose
+                const b = beat * 0.35
+                o.bend = cm * 0.1 * (0.5 + 0.5 * sn(b * 2)); o.ry = sn(b) * 0.3; o.rz = sn(b) * 0.2; o.hz = sn(b) * 0.12
+                L.out = i === 0 ? Math.max(0, sn(b)) * 0.25 : Math.max(0, -sn(b)) * 0.25
+                A.lam = 0.5 + 0.4 * sn(b + side * 1.2); A.elb = 0.4 * sn(b * 2 + side); A.sw = 0.15 * sn(b + side)
+            }
+        }
+        return o
+    }
     const pose = { sit: 0, lay: 0, dance: 0 }          // how far into each pose the figure is (0-1), eased in and out
     // hair bounce: a little spring that the head's ups and downs set going
     const hair = { y: 0, vy: 0, lastY: 0, lastV: 0, sway: 0 }
@@ -384,25 +482,63 @@ export async function buildCharacter(skin) {
         const speed = state.speed || 0
         move += ((speed > 0.2 ? 1 : 0) - move) * Math.min(1, dt * 8)
         air += ((state.airborne ? 1 : 0) - air) * Math.min(1, dt * 10)
-        phase += dt * (4 + Math.min(speed, 6) * 2.2)
-        const s = Math.sin(phase) * move * (1 - air)
-        pivots.legR.rotation.x = s * 0.55
-        pivots.legL.rotation.x = -s * 0.55
-        for (const k of ['armR', 'armL']) {
-            const a = pivots[k]
-            a.swing.rotation.x = (k === 'armR' ? -s : s) * 0.5
-            a.down.rotation.z = -a.dir * (1.25 * (1 - air) + 0.25 * air) + a.dir * Math.sin(t * 1.7) * 0.03 * (1 - move)   // hanging down; up in the air
+        phase += dt * (4 + Math.min(speed, 6) * 2.2) * (1 - 0.5 * crouchK)      // crouch-walking: the stride animation is slower too
+        // ---- directional walking: which way you travel, compared with the way you face (forwards / backwards / sideways / diagonals) ----
+        {
+            const uf = speed > 0.2 ? (state.fwd === undefined ? 1 : state.fwd / speed) : 0         // 1 = straight ahead, -1 = backwards
+            const ur = speed > 0.2 ? (state.side || 0) / speed : 0                                  // 1 = to your right, -1 = to your left
+            dirF += (uf - dirF) * Math.min(1, dt * 9); dirR += (ur - dirR) * Math.min(1, dt * 9)
         }
-        pivots.legR.rotation.z = air * 0.18; pivots.legL.rotation.z = -air * 0.18
-        body.position.y = Math.abs(Math.sin(phase)) * 0.03 * move + Math.sin(t * 2) * 0.006 * (1 - move)   // bounce while walking, breathe while standing
+        const run = Math.max(0, Math.min(1, (speed - 3) / 2))                                       // 0 = walking, 1 = running
+        const g = move * (1 - air)
+        const sn = Math.sin(phase)
+        // legs: each one swings (forwards / backwards, or out to the side when strafing) and its knee bends while it is lifted and carried through
+        for (const [leg, off] of [['legR', 0], ['legL', Math.PI]]) {
+            const ph = phase + off, sw = Math.sin(ph), cs = Math.cos(ph)
+            const swing = sw * (0.5 + 0.3 * run) * dirF * g                                         // thigh forwards / back (backwards when walking backwards)
+            const lift = Math.max(0, cs * dirF) * (0.9 + 0.5 * run) + Math.abs(dirR) * Math.max(0, cs) * 0.8   // how far the knee folds
+            pivots[leg].rotation.x = swing + 0.4 * air + (pivots[leg + 'Knee'] ? lift * 0.25 * g : 0)
+            pivots[leg].rotation.z = sw * 0.42 * dirR * g + (leg === 'legR' ? 1 : -1) * air * 0.18   // thigh out to the side when strafing: a side-step
+            if (pivots[leg + 'Knee']) pivots[leg + 'Knee'].rotation.x = -lift * g * 0.9 - 0.8 * air
+        }
+        // arms swing against the legs; a little extra swing sideways when strafing
+        for (const k of ['armR', 'armL']) {
+            const a = pivots[k], sgn = k === 'armR' ? -1 : 1
+            a.swing.rotation.x = sgn * sn * (0.5 + 0.25 * run) * dirF * g
+            a.down.rotation.z = -a.dir * (1.25 * (1 - air) + 0.25 * air) + a.dir * Math.sin(t * 1.7) * 0.03 * (1 - move) + a.dir * (sn * 0.12 * dirR * g)   // hanging down; up in the air
+            if (a.elbow) a.elbow.rotation.z = a.dir * (0.1 + 0.3 * run * Math.abs(sn)) * g
+        }
+        body.position.y = Math.abs(Math.sin(phase)) * (0.03 + 0.02 * run) * move + Math.sin(t * 2) * 0.006 * (1 - move)   // bounce while walking, breathe while standing
+        // the little twist: the hips turn against the legs and into a side-step, the body leans into the direction (and forwards when running)
+        loc.ry = -sn * 0.12 * dirF * g - dirR * 0.28 * g
+        loc.rz = -dirR * 0.09 * g + sn * 0.03 * g
+        loc.rx = -Math.max(0, dirF) * (0.04 + 0.1 * run) * g + Math.max(0, -dirF) * 0.05 * g
+        pivots.head.rotation.y = -loc.ry * 0.55                                                     // the head keeps looking ahead
+        // ---- crouch (Ctrl): knees bend, hips come down (not in the air, not while sitting / lying / dancing) ----
+        {
+            const want = state.crouch && crouchMax > 0 && !state.emote && !state.airborne ? 1 : 0
+            crouchK += (want - crouchK) * Math.min(1, dt * 16)
+            if (crouchK < 0.002) crouchK = 0
+            pose.crouchDrop = 0
+            if (crouchK > 0) {
+                const a = crouchMax * crouchK, drop = hipDrop(a)
+                for (const side of ['legR', 'legL']) {
+                    pivots[side].rotation.x = pivots[side].rotation.x * (1 - 0.5 * crouchK) + a
+                    pivots[side + 'Knee'].rotation.x = pivots[side + 'Knee'].rotation.x * (1 - crouchK) - (a + shinBack(a))
+                }
+                body.position.y -= drop; pose.crouchDrop = drop
+            }
+        }
         pivots.head.rotation.z = Math.sin(t * 1.3) * 0.02 * (1 - move)
         // ---- poses: Z sit on the floor, X lie down, C dance (the walk / breathing above is blended out as a pose blends in) ----
         {
             const want = state.emote || 0, k = Math.min(1, dt * 7)
             pose.sit += ((want === 1 ? 1 : 0) - pose.sit) * k
             pose.lay += ((want === 2 ? 1 : 0) - pose.lay) * k
-            pose.dance += ((want === 3 ? 1 : 0) - pose.dance) * k
+            pose.dance += ((want === 3 || (want >= 10 && want < 10 + DANCES.length) ? 1 : 0) - pose.dance) * k
+            if (want === 3 || want >= 10) danceStyle = danceIndex(want)
             const any = Math.max(pose.sit, pose.lay, pose.dance)
+            if (any > 0.002) { pivots.head.rotation.y = 0; if (pivots.legRKnee) { pivots.legRKnee.rotation.x = 0; pivots.legLKnee.rotation.x = 0 } }
             if (any > 0.002) {
                 const mix = (a, b, w) => a + (b - a) * w
                 // sitting: hips down to the floor, legs straight out in front, arms resting
@@ -416,19 +552,25 @@ export async function buildCharacter(skin) {
                 body.position.z = -height * 0.5 * pose.lay
                 body.position.y += 0.035 * pose.lay
                 for (const k2 of ['armR', 'armL']) { const a = pivots[k2]; a.down.rotation.z = mix(a.down.rotation.z, -a.dir * 1.35, pose.lay) }
-                // dancing: bouncing on the beat, hips swaying, arms up and swinging, little steps
-                const beat = t * 7.5, d = pose.dance
-                body.position.y += (Math.abs(Math.sin(beat)) * 0.07 + 0.02) * d
-                body.rotation.y = Math.sin(beat * 0.5) * 0.45 * d
-                body.rotation.z = Math.sin(beat * 0.5 + 1) * 0.1 * d
-                pivots.legR.rotation.x = mix(pivots.legR.rotation.x, Math.sin(beat) * 0.55, d); pivots.legL.rotation.x = mix(pivots.legL.rotation.x, -Math.sin(beat) * 0.55, d)
-                for (const k2 of ['armR', 'armL']) {
-                    const a = pivots[k2], side = k2 === 'armR' ? 1 : -1
-                    a.down.rotation.z = mix(a.down.rotation.z, -a.dir * (2.5 + Math.sin(beat + side) * 0.35), d)       // up in the air
-                    a.swing.rotation.x = mix(a.swing.rotation.x, Math.sin(beat * 0.5 + side * 1.6) * 0.7, d)
+                // dancing: the style chosen with the wheel (hold C); every one uses the knees and elbows of THIS character
+                const d = pose.dance, D = danceTargets(danceStyle, t), knees = !!pivots.legRKnee
+                body.position.y += (knees ? -hipDrop(D.bend) + D.hop : D.hop + 0.02) * d
+                body.rotation.y = D.ry * d
+                body.rotation.z = D.rz * d
+                for (let i = 0; i < 2; i++) {
+                    const leg = i === 0 ? 'legR' : 'legL', L = D.legs[i]
+                    pivots[leg].rotation.x = mix(pivots[leg].rotation.x, (knees ? D.bend : 0) + L.th, d)
+                    pivots[leg].rotation.z = mix(pivots[leg].rotation.z, (i === 0 ? 1 : -1) * L.out, d)
+                    if (knees) pivots[leg + 'Knee'].rotation.x = mix(pivots[leg + 'Knee'].rotation.x, -(D.bend + shinBack(D.bend)) - L.kn, d)
                 }
-                pivots.head.rotation.z += Math.sin(beat * 0.5) * 0.14 * d
-            } else { body.rotation.x = 0; body.rotation.y = 0; body.rotation.z = 0; body.position.z = 0 }
+                for (let i = 0; i < 2; i++) {
+                    const a = pivots[i === 0 ? 'armR' : 'armL'], A = D.arms[i]
+                    a.down.rotation.z = mix(a.down.rotation.z, a.dir * A.lam, d)
+                    if (a.elbow) a.elbow.rotation.z = mix(a.elbow.rotation.z, a.dir * A.elb, d)
+                    a.swing.rotation.x = mix(a.swing.rotation.x, A.sw, d)
+                }
+                pivots.head.rotation.z += D.hz * d
+            } else { body.rotation.x = loc.rx; body.rotation.y = loc.ry; body.rotation.z = loc.rz; body.position.z = 0 }
         }
         if (dt > 0) {
             const y = body.position.y + air * 0.02

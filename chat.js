@@ -31,7 +31,7 @@ const SAFE_DRAWING = /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/   // the on
 const CSS = `
 :host{all:initial}
 *{cursor:var(--cur-main)}
-button,.bar,.rz,.tab.mine,.saved div,.pop .swatches span,.bar .x,.namebtn{cursor:var(--cur-click)!important}
+button,.bar,.rz,.tab.mine,.saved div,.ctxbtn,.pop .swatches span,.bar .x,.namebtn{cursor:var(--cur-click)!important}
 *{box-sizing:border-box;margin:0;padding:0;font-family:Arial,Helvetica,sans-serif}
 canvas,img.draw{image-rendering:pixelated;image-rendering:crisp-edges}
 .win{position:fixed;display:flex;flex-direction:column;background:#f7f7f4;border:2px solid #1b1b1b;border-radius:6px;box-shadow:0 10px 30px rgba(0,0,0,.45);overflow:hidden;color:#222;font-size:13px;-webkit-user-select:none;user-select:none;touch-action:none}
@@ -66,6 +66,11 @@ button{font:inherit;color:#222}
 .mini .msg{width:auto;max-width:100%;margin-bottom:4px;background:rgba(255,255,255,.72);border-width:2px}
 .mini .msg img.draw{width:auto!important;height:auto!important;max-width:100%!important;max-height:150px!important;display:block;margin-top:14px}
 .mini .tab{font-size:11px;height:15px;line-height:13px;padding:0 6px 0 4px}
+.ctx{position:fixed;z-index:2147483200;min-width:200px;background:#a9a9a9 repeating-linear-gradient(to bottom,#a0a0a0 0 2px,#b3b3b3 2px 4px);border:2px solid #1b1b1b;border-radius:6px;box-shadow:0 10px 30px rgba(0,0,0,.45);overflow:hidden;color:#222;font-size:13px;-webkit-user-select:none;user-select:none}
+.ctx .ctxhead{height:22px;line-height:22px;padding:0 8px;background:#f2a623;color:#fff;font-size:13px;font-weight:bold;text-shadow:0 1px 0 rgba(0,0,0,.35);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ctx .ctxbtn{display:block;width:calc(100% - 12px);margin:6px;padding:6px 10px;text-align:left;background:#fff;border:1px solid #6b4a00;border-radius:6px;font-size:13px}
+.ctx .ctxbtn:hover{background:#ffe9b0}
+.ctx .ctxbtn:active{background:#f6c860}
 .when{position:absolute;right:4px;top:2px;z-index:3;font-size:10px;line-height:12px;color:#666;background:rgba(255,255,255,.85);padding:0 4px;border-radius:4px;pointer-events:none;white-space:nowrap}
 .line .when{position:static;float:right;margin-left:8px;background:none;color:#aaa}
 .mini .when{font-size:9px}
@@ -596,6 +601,49 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             return out.toDataURL('image/png')
         } catch (e) { return null }
     }
+    // ---- right-click a message (anybody's): save it to your saved drawings, or to your computer ----
+    let ctxMenu = null
+    function closeCtx() { if (ctxMenu) { ctxMenu.remove(); ctxMenu = null } }
+    function saveMessageToChat(m) {
+        const list = loadSaved()
+        list.unshift({ img: m.img, at: Date.now() })
+        while (list.length > MAX_SAVED) list.pop()
+        if (storeSaved(list)) { showError('Saved to your saved drawings.', true); fillSavedWindow() }
+    }
+    function saveMessageToComputer(m) {
+        const im = new Image()
+        im.onload = () => {
+            const sc = Math.max(1, Math.min(6, Math.round(600 / Math.max(im.naturalWidth, im.naturalHeight))))   // little pixels, so it is saved bigger (still crisp)
+            const c = document.createElement('canvas'); c.width = im.naturalWidth * sc; c.height = im.naturalHeight * sc
+            const cx = c.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, c.width, c.height); cx.imageSmoothingEnabled = false
+            cx.drawImage(im, 0, 0, c.width, c.height)
+            c.toBlob((b) => {
+                if (!b) return
+                const a = document.createElement('a'); a.href = URL.createObjectURL(b)
+                a.download = 'chat-' + String(m.name || 'message').replace(/[^\w-]+/g, '_').slice(0, 24) + '-' + Date.now() + '.png'
+                shadow.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000)
+                showError('Saved to your computer.', true)
+            }, 'image/png')
+        }
+        im.src = m.img
+    }
+    function openCtx(e, m) {
+        closeCtx()
+        const menu = h('div', 'ctx')
+        menu.append(h('div', 'ctxhead', { text: m.name ? 'Message from ' + m.name : 'Message' }))
+        const item = (label, fn) => { const b = h('button', 'ctxbtn', { text: label, type: 'button' }); b.addEventListener('click', (ev) => { ev.stopPropagation(); closeCtx(); fn() }); menu.appendChild(b) }
+        item('Save to my saved drawings', () => saveMessageToChat(m))
+        item('Save to my computer', () => saveMessageToComputer(m))
+        for (const t of ['pointerdown', 'mousedown', 'contextmenu', 'click']) menu.addEventListener(t, (ev) => { ev.stopPropagation(); if (t === 'contextmenu') ev.preventDefault() })
+        shadow.appendChild(menu); ctxMenu = menu
+        const W = menu.offsetWidth, H = menu.offsetHeight
+        menu.style.left = Math.max(4, Math.min(e.clientX, window.innerWidth - W - 4)) + 'px'
+        menu.style.top = Math.max(4, Math.min(e.clientY, window.innerHeight - H - 4)) + 'px'
+    }
+    window.addEventListener('pointerdown', (e) => { if (ctxMenu && !e.composedPath().includes(ctxMenu)) closeCtx() }, true)
+    window.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeCtx() }, true)
+    window.addEventListener('blur', closeCtx)
+    window.addEventListener('scroll', closeCtx, true)
     function messageNode(m, small) {
         const box = h('div', 'msg', { style: { '--c': colorOf(m.color) } })
         const tab = h('span', 'tab' + (m.admin ? ' adm' : ''), { text: m.name })
@@ -612,6 +660,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             })
             img.src = m.img
             box.appendChild(img)
+            if (!small) box.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); openCtx(e, m) })
         } else {
             box.style.height = `calc(var(--k) * ${LINE}px + 4px)`
         }

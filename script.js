@@ -4215,8 +4215,10 @@ function updateHomeFigures(dt) {
         if (f.model) f.model.update(dt, { speed: speed / (HOME_FIGURE.height / 1.7), airborne: false })
     }
 }
+// touch-only screens (a tablet, or a phone asking for the desktop site) never fetch the grass / chat in the background: it is a big download and a live connection for something you need a mouse and keyboard for
+const TOUCH_ONLY = !!(window.matchMedia && matchMedia('(hover: none) and (pointer: coarse)').matches)
 function startHome() {
-    if (CHAT_PAGE || homePresence || (grassWorld && grassWorld.active)) return
+    if (TOUCH_ONLY || CHAT_PAGE || homePresence || (grassWorld && grassWorld.active)) return
     homePresence = startHomePresence({
         url: chatServerUrl(),
         onAll: (list) => { for (const id of [...homeFigures.keys()]) homeFigureSet(id, null); for (const e of list) homeFigureSet(e.id, e.p) },
@@ -4292,7 +4294,7 @@ if (CHAT_PAGE) {
     // Zero lag at the pink door: the grass is loaded and built while the loading screen is up (it is one of the loading bar's tasks).
     // It is also drawn once right here, hidden behind the loading screen, so every shader is compiled and every picture is on the
     // graphics card before anybody clicks anything. The chat code is fetched too.
-    loadGrassWorld()
+    ;(TOUCH_ONLY && !CHAT_PAGE ? Promise.reject('touch-only') : loadGrassWorld())
         .then((world) => {
             try {
                 const enc = renderer.outputEncoding

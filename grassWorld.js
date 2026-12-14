@@ -24,7 +24,7 @@ import { EffectComposer } from 'https://unpkg.com/three@0.127.0/examples/jsm/pos
 import { Pass } from 'https://unpkg.com/three@0.127.0/examples/jsm/postprocessing/Pass.js'
 import { ShaderPass } from 'https://unpkg.com/three@0.127.0/examples/jsm/postprocessing/ShaderPass.js'
 import { UnrealBloomPass } from 'https://unpkg.com/three@0.127.0/examples/jsm/postprocessing/UnrealBloomPass.js'
-import { buildCharacter, WATER } from './character3d.js'
+import { buildCharacter, WATER, DANCES, danceEmote, isDanceEmote } from './character3d.js'
 import { addDoorSign } from './doorSign.js'
 
 export const DREAM = {
@@ -79,6 +79,8 @@ export const WALK = {
     cell: 0.05,              // walk map resolution
     maxSlope: 0.55,          // steeper than this is a hill at the back: not walkable
     maxHeight: 0.45,         // ... and so is anything raised this much above the field
+    // the three little steps up to the door: you walk up an invisible ramp instead (world units: it rises from y0 at x0 to y1 at xTop, then is flat to x1)
+    stairs: { x0: 44.97, xTop: 45.55, x1: 45.7, z0: 34.5, z1: 35.33, y0: -0.25, y1: 0.17 },
 }
 
 // ---------- shader pieces ----------
@@ -464,6 +466,12 @@ function buildWalkMap(ground, solids, waterBox) {
             }
         })
     })
+    // the stairs by the door are drawn as solid steps: clear them so the ramp (in `at` below) takes their place
+    const st = WALK.stairs
+    if (st) for (let iz = 0; iz < nz; iz++) for (let ix = 0; ix < nx; ix++) {
+        const px = box.min.x + ix * cell, pz = box.min.z + iz * cell
+        if (px >= st.x0 - 0.01 && px <= st.x1 && pz >= st.z0 - 0.01 && pz <= st.z1 + 0.01) blocked[iz * nx + ix] = 0
+    }
     for (let k = 0; k < height.length; k++) if (Number.isNaN(height[k])) blocked[k] = 1   // off the edge of the grass
     // the hills at the back are scenery: you walk on the field, not up them (steep, or raised above the field)
     for (let iz = 1; iz < nz - 1; iz++) for (let ix = 1; ix < nx - 1; ix++) {
@@ -476,7 +484,7 @@ function buildWalkMap(ground, solids, waterBox) {
         if (hk > WALK.maxHeight || Math.hypot(sx, sz) > WALK.maxSlope) blocked[k] = 1
     }
 
-    const at = (x, z) => {
+    const groundAt = (x, z) => {
         const fx = (x - box.min.x) / cell, fz = (z - box.min.z) / cell
         const ix = Math.floor(fx), iz = Math.floor(fz)
         if (ix < 0 || iz < 0 || ix >= nx - 1 || iz >= nz - 1) return NaN
@@ -485,6 +493,15 @@ function buildWalkMap(ground, solids, waterBox) {
         const hs = [h00, h10, h01, h11].filter((h) => !Number.isNaN(h))
         if (hs.length < 4) return hs.length ? Math.max(...hs) : NaN
         return (h00 * (1 - tx) + h10 * tx) * (1 - tz) + (h01 * (1 - tx) + h11 * tx) * tz
+    }
+    // ground height, with the invisible ramp over the stairs
+    const at = (x, z) => {
+        const h = groundAt(x, z)
+        if (st && x >= st.x0 && x <= st.x1 && z >= st.z0 && z <= st.z1) {
+            const r = st.y0 + (st.y1 - st.y0) * Math.min(1, (x - st.x0) / (st.xTop - st.x0))
+            return Number.isNaN(h) ? r : Math.max(h, r)
+        }
+        return h
     }
     // how many blocked squares the body (a circle) overlaps at x, z. 0 = free
     const overlap = (x, z) => {
@@ -704,9 +721,11 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
             d = Math.atan2(Math.sin(d), Math.cos(d))
             peer.yaw += d * f
             peer.group.rotation.y = peer.yaw
-            const speed = before.distanceTo(peer.group.position) / Math.max(dt, 1e-3)
+            const dtp = Math.max(dt, 1e-3), pvx = (peer.group.position.x - before.x) / dtp, pvz = (peer.group.position.z - before.z) / dtp
+            const speed = before.distanceTo(peer.group.position) / dtp
+            const psy = Math.sin(peer.yaw), pcy = Math.cos(peer.yaw)
             const floor = walkMap ? walkMap.heightAt(peer.group.position.x, peer.group.position.z) : peer.group.position.y
-            if (peer.model) peer.model.update(dt, { speed, airborne: peer.group.position.y > floor + 0.08, emote: peer.emote || 0 })
+            if (peer.model) peer.model.update(dt, { speed, fwd: -(pvx * psy + pvz * pcy), side: pvx * pcy - pvz * psy, airborne: peer.group.position.y > floor + 0.08, emote: peer.emote === 4 ? 0 : peer.emote || 0, crouch: peer.emote === 4 })
         }
     }
     // ---------- speech bubbles over people (their drawing, in a bubble that takes the place of their name for a few seconds) ----------
@@ -872,6 +891,7 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
         const now = performance.now()
         const p = [walk.pos.x, walk.pos.y, walk.pos.z, walk.yaw]
         if (walk.emote) p.push(walk.emote)                                  // (sitting / lying / dancing, so the others see it too)
+        else if (walk.crouch) p.push(4)                                     // 4 = crouching
         const moved = !lastSentPos || p.length !== lastSentPos.length || p.some((v, i) => Math.abs(v - lastSentPos[i]) > 0.004)
         if (force || (now - lastSent > 90 && moved) || now - lastSent > 2000) { lastSent = now; lastSentPos = p; api.onLocalPos(p) }
     }
@@ -918,6 +938,7 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
     }
     function stopWalk() {
         if (!walk.on) return
+        closeWheel(false)
         walk.on = false
         walk.emote = 0
         walk.orbiting = false
@@ -931,6 +952,7 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
     }
     // right-click while walking: stop and show the windows. Right-click on empty space (not a window): walk again, windows away.
     function pauseWalk() {
+        closeWheel(false)
         walk.paused = true
         walk.keys.clear(); walk.vx = walk.vz = 0; walk.dragging = false
         walk.pausing = true
@@ -943,7 +965,59 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
         lockPointer(canvas)
         ui(true)
     }
+    // ---------- the dance wheel: hold C, move the mouse towards a dance, let go of C ----------
+    const wheel = { open: false, el: null, svg: null, label: null, dot: null, wedges: [], vx: 0, vy: 0, sel: -1, timer: 0 }
+    function buildWheel() {
+        const NS = 'http://www.w3.org/2000/svg', N = DANCES.length, C = 170, R0 = 56, R1 = 156, GAP = 0.025
+        const el = document.createElement('div')
+        el.style.cssText = 'position:fixed;left:50%;top:50%;width:340px;height:340px;margin:-170px 0 0 -170px;z-index:2147482000;pointer-events:none;display:none;user-select:none'
+        const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('viewBox', '0 0 340 340'); svg.setAttribute('width', '340'); svg.setAttribute('height', '340'); el.appendChild(svg)
+        const bg = document.createElementNS(NS, 'circle'); bg.setAttribute('cx', C); bg.setAttribute('cy', C); bg.setAttribute('r', R1 + 8); bg.setAttribute('fill', 'rgba(0,0,0,0.35)'); svg.appendChild(bg)
+        const pt = (r, a) => [C + r * Math.sin(a), C - r * Math.cos(a)]
+        for (let i = 0; i < N; i++) {
+            const a0 = (i / N) * Math.PI * 2 + GAP - Math.PI / N, a1 = ((i + 1) / N) * Math.PI * 2 - GAP - Math.PI / N
+            const [x0, y0] = pt(R1, a0), [x1, y1] = pt(R1, a1), [x2, y2] = pt(R0, a1), [x3, y3] = pt(R0, a0)
+            const path = document.createElementNS(NS, 'path')
+            path.setAttribute('d', `M${x0} ${y0} A${R1} ${R1} 0 0 1 ${x1} ${y1} L${x2} ${y2} A${R0} ${R0} 0 0 0 ${x3} ${y3} Z`)
+            path.setAttribute('stroke', '#000'); path.setAttribute('stroke-width', '3'); svg.appendChild(path)
+            const [tx, ty] = pt((R0 + R1) / 2, (i / N) * Math.PI * 2)
+            const t = document.createElementNS(NS, 'text'); t.setAttribute('x', tx); t.setAttribute('y', ty + 5); t.setAttribute('text-anchor', 'middle')
+            t.setAttribute('font-family', 'Courier New, monospace'); t.setAttribute('font-weight', '700'); t.setAttribute('font-size', '15'); t.textContent = DANCES[i].toUpperCase(); svg.appendChild(t)
+            wheel.wedges.push({ path, t })
+        }
+        const label = document.createElementNS(NS, 'text'); label.setAttribute('x', C); label.setAttribute('y', C + 5); label.setAttribute('text-anchor', 'middle')
+        label.setAttribute('font-family', 'Courier New, monospace'); label.setAttribute('font-weight', '700'); label.setAttribute('font-size', '13'); label.setAttribute('fill', '#fff'); svg.appendChild(label)
+        const dot = document.createElementNS(NS, 'circle'); dot.setAttribute('r', '6'); dot.setAttribute('fill', '#fe91ff'); dot.setAttribute('stroke', '#000'); dot.setAttribute('stroke-width', '2'); svg.appendChild(dot)
+        document.body.appendChild(el)
+        Object.assign(wheel, { el, svg, label, dot })
+    }
+    function paintWheel() {
+        wheel.wedges.forEach((w, i) => { const on = i === wheel.sel; w.path.setAttribute('fill', on ? '#fe91ff' : 'rgba(25,12,30,0.82)'); w.t.setAttribute('fill', on ? '#000' : '#fe91ff') })
+        wheel.label.textContent = wheel.sel >= 0 ? '' : 'MOVE THE MOUSE'
+        wheel.dot.setAttribute('cx', 170 + wheel.vx); wheel.dot.setAttribute('cy', 170 + wheel.vy)
+    }
+    function openWheel() {
+        if (wheel.open || !walk.on || walk.paused) return
+        if (!wheel.el) buildWheel()
+        wheel.open = true; wheel.vx = wheel.vy = 0; wheel.sel = -1
+        wheel.el.style.display = 'block'; paintWheel()
+    }
+    function closeWheel(pick) {
+        clearTimeout(wheel.timer); wheel.timer = 0
+        if (!wheel.open) return
+        wheel.open = false; wheel.el.style.display = 'none'
+        if (pick && wheel.sel >= 0) { walk.emote = danceEmote(wheel.sel); walk.keys.clear(); walk.vx = walk.vz = 0 }
+    }
+    function wheelMove(e) {
+        wheel.vx += e.movementX || 0; wheel.vy += e.movementY || 0
+        const m = Math.hypot(wheel.vx, wheel.vy), max = 100
+        if (m > max) { wheel.vx *= max / m; wheel.vy *= max / m }
+        if (m < 34) wheel.sel = -1
+        else { const N = DANCES.length, a = (Math.atan2(wheel.vx, -wheel.vy) + Math.PI * 2 + Math.PI / N) % (Math.PI * 2); wheel.sel = Math.floor(a / (Math.PI * 2) * N) % N }
+        paintWheel()
+    }
     const onMove = (e) => {
+        if (wheel.open) { wheelMove(e); return }
         if (!walk.on || walk.paused) return
         if (walk.orbiting) {                     // holding the middle button: the camera circles round you
             walk.orbitYaw -= e.movementX * WALK.look
@@ -955,10 +1029,12 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
             walk.pitch = THREE.MathUtils.clamp(walk.pitch - e.movementY * WALK.look, -1.5, 1.5)
         }
     }
-    const WALK_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight']
+    const WALK_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight']
     const onKeyDown = (e) => {
         if (!walk.on || typing(e)) return
-        if (e.key === 'Escape') { stopWalk(); return }
+        if (e.key === 'Escape') { if (wheel.open) { closeWheel(false); return } stopWalk(); return }
+        // Ctrl crouches: Ctrl + W / A / S / D must not do the browser's own things (save page, select all, bookmark...)
+        if (e.ctrlKey && !walk.paused) e.preventDefault()      // while walking, every Ctrl combo is ours: none of the browser's shortcuts fire (Ctrl+W / T / N are browser-reserved and can't be blocked by any page)
         const plain = !e.ctrlKey && !e.metaKey && !e.altKey
         // Tab or E = the same as a right-click: stop and show the windows / walk on again (E keeps its letter while you are typing a message)
         if (plain && !e.repeat && (e.code === 'Tab' || e.code === 'KeyE')) {
@@ -967,9 +1043,15 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
             return
         }
         if (walk.paused || performance.now() < walk.ignoreUntil) return
-        // Z = sit on the floor, X = lie down, C = dance (the same key again, or any movement key, stops it)
-        if (plain && !e.repeat && (e.code === 'KeyZ' || e.code === 'KeyX' || e.code === 'KeyC')) {
-            const n = e.code === 'KeyZ' ? 1 : e.code === 'KeyX' ? 2 : 3
+        // C: a tap = dance (the same key again stops it); HOLD C = the dance wheel (move the mouse to a dance, let go of C)
+        if (plain && e.code === 'KeyC') {
+            e.preventDefault()
+            if (!e.repeat && !wheel.timer && !wheel.open) wheel.timer = setTimeout(() => { wheel.timer = 0; openWheel() }, 220)
+            return
+        }
+        // Z = sit on the floor, X = lie down (the same key again, or any movement key, stops it)
+        if (plain && !e.repeat && (e.code === 'KeyZ' || e.code === 'KeyX')) {
+            const n = e.code === 'KeyZ' ? 1 : 2
             walk.emote = walk.emote === n ? 0 : n
             walk.keys.clear(); walk.vx = walk.vz = 0
             e.preventDefault(); return
@@ -983,7 +1065,13 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
         }
         if (WALK_KEYS.includes(e.code)) { walk.keys.add(e.code); e.preventDefault() }
     }
-    const onKeyUp = (e) => walk.keys.delete(e.code)
+    const onKeyUp = (e) => {
+        walk.keys.delete(e.code)
+        if (e.code === 'KeyC' && walk.on) {
+            if (wheel.open) closeWheel(true)
+            else if (wheel.timer) { clearTimeout(wheel.timer); wheel.timer = 0; if (!walk.paused && performance.now() >= walk.ignoreUntil) { walk.emote = isDanceEmote(walk.emote) ? 0 : 3; walk.keys.clear(); walk.vx = walk.vz = 0 } }
+        }
+    }
     let blurAt = -1e9
     window.addEventListener('blur', () => { blurAt = performance.now() })
     const onLock = () => {
@@ -1026,10 +1114,12 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
     window.addEventListener('pointerrawupdate', (e) => { rawAt = performance.now(); onMove(e) })
     window.addEventListener('mousemove', (e) => { if (performance.now() - rawAt > 150) onMove(e) })
     window.addEventListener('keydown', onKeyDown)
+    // closing the tab by accident while walking (Ctrl+W can't be blocked by a page) asks "Leave site?" first
+    window.addEventListener('beforeunload', (e) => { if (walk.on && !walk.paused) { e.preventDefault(); e.returnValue = '' } })
     window.addEventListener('keyup', onKeyUp)
     window.addEventListener('mousedown', onDown)
     window.addEventListener('mouseup', onUp)
-    window.addEventListener('blur', () => walk.keys.clear())
+    window.addEventListener('blur', () => { walk.keys.clear(); closeWheel(false) })
     document.addEventListener('pointerlockchange', onLock)
 
     function stepWalk(dt) {
@@ -1044,7 +1134,8 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
         if (k.has('KeyD') || k.has('ArrowRight')) side += 1
         if (k.has('KeyA') || k.has('ArrowLeft')) side -= 1
         const len = Math.hypot(fwd, side) || 1
-        const speed = (k.has('ShiftLeft') || k.has('ShiftRight')) ? WALK.run : WALK.speed
+        walk.crouch = (k.has('ControlLeft') || k.has('ControlRight')) && !walk.emote
+        const speed = walk.crouch ? WALK.speed * 0.6 : (k.has('ShiftLeft') || k.has('ShiftRight')) ? WALK.run : WALK.speed       // crouched = slow
         const sin = Math.sin(walk.yaw), cos = Math.cos(walk.yaw)
         const wantX = (side * cos - fwd * sin) / len * speed, wantZ = (-side * sin - fwd * cos) / len * speed
         const accel = Math.min(1, (walk.onGround ? 12 : 3) * dt)
@@ -1069,7 +1160,7 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
 
         // your eyes are as high as your drawn character's eyes (longer legs / body = taller)
         const pose = myModel && myModel.pose ? myModel.pose : { sit: 0, lay: 0 }
-        walk.eye += ((myModel ? myModel.eye : WALK.eye) * (1 - 0.5 * pose.sit - 0.72 * pose.lay) - walk.eye) * Math.min(1, 4 * dt)         // your eyes come down when you sit / lie
+        walk.eye += ((myModel ? myModel.eye : WALK.eye) * (1 - 0.5 * pose.sit - 0.72 * pose.lay) - (pose.crouchDrop || 0) * PLAYER_SCALE - walk.eye) * Math.min(1, 8 * dt)         // your eyes come down when you sit / lie
         placeWalkCamera(dt)
     }
 
@@ -1097,13 +1188,13 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
             fpQuat.copy(camera.quaternion)
             const height = myModel ? myModel.height : 1.7
             const lowered = myModel && myModel.pose ? 1 - 0.5 * myModel.pose.sit - 0.7 * myModel.pose.lay : 1
-            aimAt.set(p.x, p.y + height * 0.8 * lowered, p.z)
+            aimAt.set(p.x, p.y + height * 0.8 * lowered - ((myModel && myModel.pose && myModel.pose.crouchDrop) || 0) * PLAYER_SCALE, p.z)
             const yaw = walk.yaw + walk.orbitYaw + Math.PI * walk.frontK
             const pitch = THREE.MathUtils.clamp(-walk.pitch * 0.5 + 0.22 + walk.orbitPitch, -0.4, 1.3)
             // the camera comes in closer when a wall / building / door is between you and it (so it never ends up inside one)
             const want = 1.4 + height * 0.9
             tpDir.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch))
-            const free = Math.max(0.35, wallDistance(aimAt, tpDir, want + 0.3) - 0.3)
+            const free = Math.max(0.08, wallDistance(aimAt, tpDir, want + 0.45) - 0.4)      // (can come right in against a wall, never through it)
             walk.camDist = Math.min(free, walk.camDist == null ? want : walk.camDist + (want - walk.camDist) * Math.min(1, dt * 4))   // in at once, back out gently
             tpPos.copy(tpDir).multiplyScalar(walk.camDist).add(aimAt)
             const ground = walkMap.heightAt(tpPos.x, tpPos.z)
@@ -1116,7 +1207,10 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
             myModel.group.visible = walk.view > 0.35
             myModel.group.position.copy(p)
             myModel.group.rotation.y = walk.yaw
-            myModel.update(dt, { speed: Math.hypot(walk.vx, walk.vz), airborne: !walk.onGround, emote: walk.emote })
+            {
+                const sy = Math.sin(walk.yaw), cy = Math.cos(walk.yaw)
+                myModel.update(dt, { speed: Math.hypot(walk.vx, walk.vz), fwd: -(walk.vx * sy + walk.vz * cy), side: walk.vx * cy - walk.vz * sy, airborne: !walk.onGround, emote: walk.emote, crouch: !!walk.crouch })
+            }
         }
     }
 
