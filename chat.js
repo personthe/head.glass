@@ -284,7 +284,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     let topZ = 10
     const windows = {}
     // def() = { x, y, w?, h? } where it goes the first time. With `resize`, a grip in the corner changes its size (min = [w, h]).
-    function makeWindow(id, title, cls, def, { resize = null, onResize = null, onClose = null } = {}) {
+    function makeWindow(id, title, cls, def, { resize = null, onResize = null, onClose = null, minSize = null } = {}) {
         const body = h('div', 'body')
         const win = h('div', 'win ' + cls, {}, [h('div', 'bar', {}, [document.createTextNode(title), h('span', 'grip', { text: '::::' })]), body])
         layer.appendChild(win)
@@ -325,8 +325,9 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
                 grip.setPointerCapture(e.pointerId)
                 const sx = e.clientX, sy = e.clientY, sw = win.offsetWidth, sh = win.offsetHeight
                 const move = (ev) => {
-                    win.style.width = Math.max(resize[0], Math.min(window.innerWidth - win.offsetLeft - 4, sw + ev.clientX - sx)) + 'px'
-                    win.style.height = Math.max(resize[1], Math.min(window.innerHeight - win.offsetTop - 4, sh + ev.clientY - sy)) + 'px'
+                    const mn = minSize ? minSize() : null                  // (a window can have a smallest size that keeps all its content in view)
+                    win.style.width = Math.max(resize[0], mn ? mn[0] : 0, Math.min(window.innerWidth - win.offsetLeft - 4, sw + ev.clientX - sx)) + 'px'
+                    win.style.height = Math.max(resize[1], mn ? mn[1] : 0, Math.min(window.innerHeight - win.offsetTop - 4, sh + ev.clientY - sy)) + 'px'
                     if (onResize) onResize()
                 }
                 const up = () => { grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up); if (onResize) onResize(); remember() }
@@ -1322,14 +1323,22 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     const hairOff = () => [HAIR_OFFSET[0] + hairBox[0], HAIR_OFFSET[1] + hairBox[1]]           // where the head's top left corner is, in the hair box
     const hairKey = () => hairBox.join(',')
     const hairStacked = () => hairW() > 50 || hairH() > 58
-    const charW = () => Math.max(128, hairW()) + 28                    // (room beside the box for its drag handles)
-    const charH = () => (hairStacked() ? hairH() + 139 : 154) + 12
+    // a bigger hair box stands in a column of its own, completely left of the body (so the body never has to shrink to make room for long hair)
+    const charW = () => (hairStacked() ? hairW() + 144 : 142)
+    const charH = () => (hairStacked() ? Math.max(130, hairH() + 32) : 156)
+    const CHAR_ZOOM_CAP = 10, CHAR_ZOOM_BASE = 4.5                    // the pictures are never drawn smaller than the base zoom (the window cannot be made smaller than that needs)
+    // the smallest the Character window may be: all the boxes in view at the base zoom, plus the tools / buttons round them
+    function charWinMin() {
+        const win = windows.character
+        if (!win || !charStage || !charStage.clientWidth) return null
+        return [Math.ceil(charW() * CHAR_ZOOM_BASE) + win.offsetWidth - charStage.clientWidth + 2, Math.ceil(charH() * CHAR_ZOOM_BASE) + win.offsetHeight - charStage.clientHeight + 2]
+    }
     const sizeOfPart = (p) => (p === 'hair' ? [hairW(), hairH()] : PART_SIZES[p])
     function charLayoutFor(side) {
-        const base = CHAR_LAYOUT[side], out = {}, dx = (charW() - 128) / 2
-        if (!hairStacked()) { for (const p in base) out[p] = [base[p][0] + dx, base[p][1] + 8]; return out }
-        const dy = hairH() - 9
-        for (const p in base) out[p] = p === 'hair' ? [(charW() - hairW()) / 2, 14] : [base[p][0] + dx, base[p][1] + dy]
+        const base = CHAR_LAYOUT[side], out = {}
+        if (!hairStacked()) { for (const p in base) out[p] = [base[p][0] + 14, base[p][1] + 8]; return out }
+        const dx = hairW() + 16                           // the body starts after the hair column (and its right drag handle)
+        for (const p in base) out[p] = p === 'hair' ? [14, 14] : [base[p][0] + dx, base[p][1] - 23]
         return out
     }
     const charCanvas = { front: {}, back: {} }
@@ -1438,8 +1447,8 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         if (windows.character) { closeWindow('character'); return }
         const W = window.innerWidth, H = window.innerHeight
         const { win, body } = makeWindow('character', 'Character', 'charwin', () => ({ x: 10, y: 10, w: Math.min(670, W - 20), h: Math.min(770, H - 20) }),   // top left, so your character (in the middle) stays clear
-            { resize: [330, 360], onResize: () => layoutChar(), onClose: () => closeWindow('character') })
-        onCharacterView(true)
+            { resize: [330, 360], minSize: () => charWinMin(), onResize: () => layoutChar(), onClose: () => closeWindow('character') })
+        onCharacterView(!layerHidden)           // (the camera only turns to your front while the windows are showing)
         // tools (shared with the Message window: same colour and size)
         const tools = h('div', 'tools chartools')
         const tb = (label, title, fn) => { const b = h('button', 'tool', { type: 'button', title, text: label }); b.addEventListener('click', fn); tools.appendChild(b); return b }
@@ -1579,15 +1588,23 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     }
     function layoutChar() {
         if (!charStage || !windows.character) return
-        const w = charStage.clientWidth, hh = charStage.clientHeight
-        charZoom = Math.max(1.5, Math.min(8, Math.floor(Math.min(w / charW(), hh / charH()) * 2) / 2))
+        const win = windows.character
+        {   // a window that is too small for the boxes (e.g. after the hair box got bigger) grows until everything is in view; it never shrinks by itself
+            const mn = charWinMin()
+            if (mn) {
+                if (win.offsetWidth < mn[0]) win.style.width = Math.min(mn[0], window.innerWidth - win.offsetLeft - 4) + 'px'
+                if (win.offsetHeight < mn[1]) win.style.height = Math.min(mn[1], window.innerHeight - win.offsetTop - 4) + 'px'
+            }
+        }
+        const w2 = charStage.clientWidth, h2 = charStage.clientHeight
+        charZoom = Math.max(CHAR_ZOOM_BASE, Math.min(CHAR_ZOOM_CAP, Math.floor(Math.min(w2 / charW(), h2 / charH()) * 4) / 4))
         refreshCharWindow()
     }
     // a small picture of the other side, put together, in the bottom right corner (click it to switch sides)
     function drawPeek() {
         if (!charStage) return
         if (!charPeek || !charPeek.wrap.isConnected) {
-            const c = h('canvas', '', { width: charW(), height: charH() }), label = h('span')
+            const c = h('canvas', '', { width: 156, height: 154 }), label = h('span')
             const wrap = h('div', 'charpeek', { title: 'the other side: click to draw on it' }, [label, c])
             wrap.addEventListener('click', () => { charSide = charSide === 'front' ? 'back' : 'front'; refreshCharWindow() })
             charStage.appendChild(wrap)
@@ -1595,16 +1612,16 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         }
         const other = charSide === 'front' ? 'back' : 'front'
         // (the small picture always shows the body in the usual places, with the hair over the head)
-        const layout = CHAR_LAYOUT[other], hoY = Math.max(8, hairOff()[1] - 23 + 8), hoX = (charW() - 128) / 2
+        const layout = CHAR_LAYOUT[other], hoY = Math.max(8, hairOff()[1] - 23 + 8), hoX = 14
         const peekH = Math.max(154, 48 + hoY + hairBox[2] + 8)
-        charPeek.c.width = charW(); charPeek.c.height = peekH
+        charPeek.c.width = 156; charPeek.c.height = peekH
         const g = charPeek.c.getContext('2d')
         g.imageSmoothingEnabled = false
-        g.clearRect(0, 0, charW(), peekH)
+        g.clearRect(0, 0, 156, peekH)
         for (const p of ['legR', 'legL', 'torso', 'armR', 'armL', 'head']) g.drawImage(charCanvas[other][p], layout[p][0] + hoX, layout[p][1] + hoY)
         g.drawImage(charCanvas[other].hair, layout.head[0] + hoX - hairOff()[0], layout.head[1] + hoY - hairOff()[1])
         const s = Math.max(0.5, charZoom / 4)
-        charPeek.c.style.width = Math.round(charW() * s) + 'px'; charPeek.c.style.height = Math.round(peekH * s) + 'px'
+        charPeek.c.style.width = Math.round(156 * s) + 'px'; charPeek.c.style.height = Math.round(peekH * s) + 'px'
         charPeek.label.textContent = other + (other === 'back' && mirrorBack ? ' (mirrored)' : '')
     }
     function refreshCharWindow() {
@@ -1994,8 +2011,11 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     }, true)
 
     // hide / show every window (walking around with the glasshead cheat hides them)
+    let layerHidden = false
     function setHidden(hidden) {
+        layerHidden = hidden
         layer.style.display = hidden ? 'none' : 'block'
+        if (windows.character) onCharacterView(!hidden)      // windows away (walking): the camera goes back behind you
         if (!hidden) { onResize(); fitPaper(); Object.values(windows).forEach((w, i) => popIn(w, i * 45)) }                                  // (the screen may have changed size while they were away)
         mini.style.display = hidden && me ? 'block' : 'none'      // walking: the see-through live chat instead
         if (hidden) mini.scrollTop = mini.scrollHeight

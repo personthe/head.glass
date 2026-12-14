@@ -46,7 +46,7 @@ export const DREAM = {
     waterSpeed: 1,
 }
 
-export const PLAYER_SCALE = 0.765    // how big the players are (1 = as drawn): 0.9 was 10% smaller, this is 15% smaller again
+export const PLAYER_SCALE = 0.6885   // how big the players are (1 = as drawn): 0.9 was 10% smaller, this is 15% smaller again
 const sizePlayer = (model) => { model.group.scale.setScalar(PLAYER_SCALE); model.height *= PLAYER_SCALE; model.eye *= PLAYER_SCALE; return model }
 
 // Mouse look with the least delay: raw, unaccelerated movement from the mouse when the browser offers it (falls back to the normal capture)
@@ -59,7 +59,7 @@ export function lockPointer(el) {
 
 // How much the grass moves in the wind (1 = the base wind, DREAM.grassSway): the field you stand on moves only a little,
 // the far-off background grass (the BGGRASS hills behind the fence) moves more.
-export const SWAY = { field: 0.45, background: 1.8, plants: 0.5 }
+export const SWAY = { field: 0.12, background: 4.5, plants: 0.4, far: 7, farPlants: 3 }   // far = the city, farPlants = how much MORE far-away trees move than the ones near you
 
 export const WALK = {
     eye: 1.5,                // eye height above the ground
@@ -189,8 +189,9 @@ function swayPlant(mesh, uniforms, walkMap) {
         material.onBeforeCompile = (shader) => {
             shader.uniforms.uTime = uniforms.uTime
             shader.uniforms.uSway = uniforms.uSway
+            shader.uniforms.uFieldC = uniforms.uFieldC
             shader.vertexShader = shader.vertexShader
-                .replace('#include <common>', '#include <common>\nattribute float aSway;\nuniform float uTime;\nuniform float uSway;')
+                .replace('#include <common>', '#include <common>\nattribute float aSway;\nuniform float uTime;\nuniform float uSway;\nuniform vec2 uFieldC;')
                 .replace('#include <begin_vertex>', `#include <begin_vertex>
                     vec4 wp = modelMatrix * vec4(transformed, 1.0);
                     #ifdef USE_INSTANCING
@@ -200,7 +201,8 @@ function swayPlant(mesh, uniforms, walkMap) {
                     float along = dot(wp.xz, wind);
                     float gust = sin(along * 0.9 - uTime * 1.3) * 0.5 + 0.5;
                     float wave = sin(along * 6.0 - uTime * 3.1 + sin(wp.z * 2.3 + uTime * 0.7) * 1.4) + 0.6 * sin(dot(wp.xz, vec2(-0.5, 1.2)) * 9.0 - uTime * 4.3);
-                    transformed.xz += wind * (0.02 + 0.05 * gust * gust) * wave * aSway * uSway * ${SWAY.plants.toFixed(3)};`)
+                    float farther = 1.0 + ${(SWAY.farPlants).toFixed(2)} * smoothstep(7.0, 24.0, distance(wp.xz, uFieldC));      // trees far away move (flow) more than the plants round you
+                    transformed.xz += wind * (0.02 + 0.05 * gust * gust) * wave * aSway * uSway * ${SWAY.plants.toFixed(3)} * farther;`)
         }
         material.needsUpdate = true
     }
@@ -210,7 +212,7 @@ function swayPlant(mesh, uniforms, walkMap) {
 // and they are allowed to climb back up to their real height over a few units further out.
 function lowerHillsAtFence(hills, fence) {
     const box = new THREE.Box3().setFromObject(fence)
-    const LOW = box.max.y - 0.9, FADE = 4, SLOPE = (2.4 - LOW) / FADE
+    const LOW = box.max.y - 0.2, FADE = 1.6, SLOPE = (3.2 - LOW) / FADE
     hills.updateWorldMatrix(true, false)
     const inverse = new THREE.Matrix4().copy(hills.matrixWorld).invert()
     const pos = hills.geometry.attributes.position, v = new THREE.Vector3()
@@ -488,7 +490,7 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
     if (joinedPlants && joinedPlants.isMesh) {
         const drop = []
         gltf.scene.traverse((o) => { if (o !== joinedPlants && o.isMesh && isPlant(o)) drop.push(o) })
-        for (const o of drop) o.removeFromParent()
+        for (const o of drop) if (o.parent) o.parent.remove(o)
         if (drop.length) console.log('[grass] dropped ' + drop.length + ' loose plants (the joined "plants" mesh is used)')
     }
 
@@ -502,7 +504,7 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
     scene.fog = new THREE.Fog(DREAM.haze.color, DREAM.haze.near, DREAM.haze.far)
 
     const uniforms = {
-        uTime: { value: 0 }, uSway: { value: DREAM.grassSway }, uSky: { value: sky }, uSkyTurn: { value: 0 }, uWaterSpeed: { value: DREAM.waterSpeed },
+        uTime: { value: 0 }, uSway: { value: DREAM.grassSway }, uFieldC: { value: new THREE.Vector2(41.4, 31) }, uSky: { value: sky }, uSkyTurn: { value: 0 }, uWaterSpeed: { value: DREAM.waterSpeed },
         uRipples: { value: Array.from({ length: 16 }, () => new THREE.Vector4(0, 0, -99, 0)) },
     }
 
@@ -530,13 +532,14 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
         else if (o.name === 'BGGRASS') { backdrop = o; swayGrass(o.material, uniforms, SWAY.background) }
         else if (o.name === 'water') { water = o; rippleWater(o.material, uniforms) }
         else if (isPlant(o)) { plants.push(o); for (const m of [].concat(o.material)) flatPlant(m) }
-        else if (/^(wall|buildings|Door|fen[cs]e)/i.test(o.name)) { solids.push(o); if (/^fen[cs]e/i.test(o.name)) fence = o }   // (the fence is spelled "fense" in the model)
+        else if (/^(wall|buildings|Door|fen[cs]e)/i.test(o.name)) { solids.push(o); if (/^buildings/i.test(o.name)) swayGrass(o.material, uniforms, SWAY.far); if (/^fen[cs]e/i.test(o.name)) fence = o }   // (the fence is spelled "fense" in the model)
     })
     scene.add(gltf.scene)
     scene.updateMatrixWorld(true)
     if (fence && backdrop) { try { lowerHillsAtFence(backdrop, fence) } catch (e) { console.warn('[grass] hills at the fence', e) } }
     if (fence) for (const plant of plants) { try { cullPlantsAtFence(plant, fence) } catch (e) { console.warn('[grass] plants at the fence', e) } }
     const waterBox = water ? new THREE.Box3().setFromObject(water) : null      // the pond (you can wade into it)
+    if (ground) { const gb = new THREE.Box3().setFromObject(ground); uniforms.uFieldC.value.set((gb.min.x + gb.max.x) / 2, (gb.min.z + gb.max.z) / 2) }
     const walkMap = ground ? buildWalkMap(ground, solids, waterBox) : null
     for (const plant of plants) swayPlant(plant, uniforms, walkMap)      // (plants never block walking: they are not in `solids`)
 

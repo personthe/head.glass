@@ -127,6 +127,94 @@ function sidePlane(image, size, ax, ay, back, depth = 0.002, fade = null, order 
     return mesh
 }
 
+// ---------- hair: a chain of stiff little bands ----------
+// The hair picture is cut into thin bands. From the middle of the head upwards the bands bounce and sway like before, but
+// the effect fades out towards the middle (the middle of the head is anchored). From the middle of the head downwards the bands
+// hang from each other like a chain: each one follows the one above it a little late, so the hair wiggles and swings.
+const HAIR_BAND = 3                                  // little pixels per band
+function hairChain(cy, H) {
+    const up = [cy]; while (up[up.length - 1] > 0) up.push(Math.max(0, up[up.length - 1] - HAIR_BAND))          // rows (from the middle up to the top edge)
+    const down = [cy]; while (down[down.length - 1] < H) down.push(Math.min(H, down[down.length - 1] + HAIR_BAND))   // rows (from the middle down to the bottom edge)
+    const n = down.length - 1
+    return { cy, H, up, down, n, phi: new Float32Array(n + 1), psi: new Float32Array(n + 1), omega: new Float32Array(n + 1), omegaZ: new Float32Array(n + 1), seed: Math.random() * 6.28 }
+}
+// one side of the hair as a strip of rows: only the two edges of every row are real vertices, the picture is stretched between them
+function hairRibbon(image, chain, ax, ay, back) {
+    const { up, down, H } = chain, W = image.width
+    const rows = [...up.slice().reverse(), ...down.slice(1)]                 // every row boundary, top to bottom
+    const upCount = up.length                                                  // rows[0 .. upCount-1] are the upper ones (the last one is the middle of the head)
+    const g = new THREE.BufferGeometry()
+    const pos = new Float32Array(rows.length * 2 * 3), uv = new Float32Array(rows.length * 2 * 2), index = []
+    rows.forEach((py, i) => { uv.set([0, 1 - py / H, 1, 1 - py / H], i * 4) })
+    for (let i = 0; i < rows.length - 1; i++) {
+        const a = i * 2, b = i * 2 + 1, c = i * 2 + 2, d = i * 2 + 3            // top left, top right, bottom left, bottom right (as the viewer sees them)
+        index.push(a, c, b, c, d, b)
+    }
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage))
+    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setIndex(index)
+    const material = new THREE.MeshBasicMaterial({ map: texture(fadedCopy(image, [W, H], null)), color: SHADE, transparent: true, alphaTest: 0.04, side: THREE.FrontSide })
+    const mesh = new THREE.Mesh(g, material)
+    mesh.renderOrder = 4; mesh.frustumCulled = false
+    // the back is seen from behind (x runs left to right), the front from in front (x is mirrored)
+    const sx = back ? 1 : -1, z = back ? 0.007 : -0.007
+    const uL = sx * (0 - ax) * PX, uR = sx * (W - ax) * PX                     // sideways distance of the left / right edge from the middle line
+    const cy = (ay - chain.cy) * PX                                              // the middle of the head (height, in the head's space)
+    function shape(bounce) {
+        const sway = bounce.sway + bounce.y * 2
+        // above the middle of the head: swing and lift as before, but the effect grows from nothing at the middle to its full size at the top edge
+        for (let i = 0; i < upCount; i++) {
+            const d = chain.cy - rows[i], f = chain.cy > 0 ? d / chain.cy : 0
+            const th = sway * f, c = Math.cos(th), sn = Math.sin(th), yy = d * PX
+            const lift = bounce.y * f
+            let o = (i * 2) * 3
+            pos[o] = uL * c - yy * sn; pos[o + 1] = cy + uL * sn + yy * c + lift; pos[o + 2] = z
+            o += 3
+            pos[o] = uR * c - yy * sn; pos[o + 1] = cy + uR * sn + yy * c + lift; pos[o + 2] = z
+        }
+        // from the middle down: a chain of stiff bands, each leaning at its own angle
+        let px = 0, py = cy, pz = 0
+        for (let j = 0; j <= chain.n; j++) {
+            let ang = 0
+            if (j > 0) {
+                const len = (down[j] - down[j - 1]) * PX, phi = chain.phi[j], psi = chain.psi[j]
+                px += len * Math.sin(phi); py -= len * Math.cos(phi) * Math.cos(psi); pz += len * Math.sin(psi)
+                ang = j < chain.n ? (phi + chain.phi[j + 1]) / 2 : phi
+            }
+            const c = Math.cos(ang), sn = Math.sin(ang), i = upCount - 1 + j
+            let o = (i * 2) * 3
+            pos[o] = px + uL * c; pos[o + 1] = py + uL * sn; pos[o + 2] = z + pz
+            o += 3
+            pos[o] = px + uR * c; pos[o + 1] = py + uR * sn; pos[o + 2] = z + pz
+        }
+        g.attributes.position.needsUpdate = true
+    }
+    return { mesh, shape }
+}
+
+// the chain's motion: every band follows the one above it with a delay (a spring), is pulled back towards hanging straight down,
+// and is pushed by the walking sway and a little breeze that runs down the hair
+function stepChain(chain, dt, t, drive) {
+    const n = chain.n
+    const K = 200, C = 28, G = 55
+    for (let j = 1; j <= n; j++) {
+        const along = j / n
+        const wave = Math.sin(t * 2.3 - j * 0.32 + chain.seed) * (0.5 + 1.2 * drive.move) * along
+        const breeze = Math.sin(j * 1.7 + chain.seed) * drive.bump * 0.5 * along
+        // sideways (x): the hair trails behind when the body moves / turns, and is flung out by speeding up or turning fast
+        const pushX = (drive.sway * 5.5 + wave * 1.5 + breeze * 1.5 - drive.vx * 6 - drive.ax * 0.2 - drive.yaw * 4.5) * along
+        // forwards / backwards (z): the same
+        const pushZ = (-drive.vz * 6 - drive.az * 0.2 + wave * 0.6) * along
+        for (const [ang, om, push] of [[chain.phi, chain.omega, pushX], [chain.psi, chain.omegaZ, pushZ]]) {
+            const parent = ang[j - 1], parentV = j > 1 ? om[j - 1] : 0
+            om[j] += (-K * (ang[j] - parent) - C * (om[j] - parentV) - G * ang[j] + push) * dt
+            ang[j] += om[j] * dt
+            if (ang[j] > 0.9) { ang[j] = 0.9; om[j] *= 0.5 } else if (ang[j] < -0.9) { ang[j] = -0.9; om[j] *= 0.5 }
+            const rel = ang[j] - parent
+            if (rel > 0.5) { ang[j] = parent + 0.5; om[j] *= 0.5 } else if (rel < -0.5) { ang[j] = parent - 0.5; om[j] *= 0.5 }
+        }
+    }
+}
+
 export async function buildCharacter(skin) {
     skin = skin || DEFAULT_CHARACTER
     const parts = Object.keys(PART_SIZES)
@@ -199,14 +287,19 @@ export async function buildCharacter(skin) {
     joint.neck = head
     const headAnchor = (side, b) => [(b.x0 + b.x1 + 1) / 2, b.y1 + 1]
     addPart('head', head, headAnchor)
-    // hair: drawn in a box the same size as the head's, so it goes exactly where it was drawn over the head
+    // hair: a strip per side that bends (see hairRibbon): the middle of the head is where it is anchored
     const hairGroup = new THREE.Group(); head.add(hairGroup)
+    const ribbons = [], chains = new Map()
     for (const side of ['front', 'back']) {
-        const im = img[side].hair, hb = box[side].hair, b = box[side].head || fb('head')
-        if (!im || !hb || !b) continue
-        // the hair box sits over the head box (see HAIR_OFFSET): the head's anchor point, in the hair picture
-        const [hx, hy] = headAnchor(side, b)
-        hairGroup.add(sidePlane(im, [im.width, im.height], hx + hairOff[0], hy + hairOff[1], side === 'back', 0.007, null, 4))   // in front of the face / behind the back of the head
+        const im = img[side].hair, hb2 = box[side].hair, b = box[side].head || fb('head')
+        if (!im || !hb2 || !b) continue
+        const [hx, hy] = headAnchor(side, b)                       // the head's anchor point, in the hair picture (the hair box sits over the head: see HAIR_OFFSET)
+        const ax = hx + hairOff[0], ay = hy + hairOff[1]
+        const mid = Math.max(HAIR_BAND, Math.min(im.height - HAIR_BAND, ay - b.h * 0.5))      // the middle of the head
+        const key = mid + '|' + im.height
+        if (!chains.has(key)) chains.set(key, hairChain(mid, im.height))
+        const r = hairRibbon(im, chains.get(key), ax, ay, side === 'back')
+        hairGroup.add(r.mesh); ribbons.push(r)
     }
     // arms: from the shoulders, the hand end outwards; they hang down a bit and swing
     for (const [p, x, dir] of [['armR', shoulderX, 1], ['armL', -shoulderX, -1]]) {
@@ -236,6 +329,24 @@ export async function buildCharacter(skin) {
     let phase = 0, t = 0, air = 0, move = 0
     // hair bounce: a little spring that the head's ups and downs set going
     const hair = { y: 0, vy: 0, lastY: 0, lastV: 0, sway: 0 }
+    // how the whole figure moves through the world (and turns: the camera turns the player): the hair is thrown about by it
+    const track = { has: false, p: new THREE.Vector3(), yaw: 0, v: new THREE.Vector3(), a: new THREE.Vector3(), yawRate: 0 }
+    const tmpP = new THREE.Vector3(), tmpQ = new THREE.Quaternion(), tmpV = new THREE.Vector3(), tmpE = new THREE.Euler()
+    function trackMotion(dt) {
+        group.updateWorldMatrix(true, false)
+        head.getWorldPosition(tmpP); group.getWorldQuaternion(tmpQ)
+        tmpE.setFromQuaternion(tmpQ, 'YXZ')
+        if (!track.has) { track.has = true; track.p.copy(tmpP); track.yaw = tmpE.y; return }
+        tmpV.copy(tmpP).sub(track.p).divideScalar(dt)                       // world velocity
+        let dy = tmpE.y - track.yaw; while (dy > Math.PI) dy -= 2 * Math.PI; while (dy < -Math.PI) dy += 2 * Math.PI
+        track.p.copy(tmpP); track.yaw = tmpE.y
+        if (tmpV.length() > 25 || Math.abs(dy) / dt > 25) { track.v.set(0, 0, 0); track.a.set(0, 0, 0); track.yawRate = 0; return }     // (a jump to somewhere else: ignore)
+        tmpV.applyQuaternion(tmpQ.invert())                                   // ... as the figure sees it: x sideways, z forwards / backwards
+        const k = Math.min(1, dt * 10)
+        const nv = track.v.clone().lerp(tmpV, k)
+        track.a.copy(nv).sub(track.v).divideScalar(dt); track.v.copy(nv)
+        track.yawRate += (dy / dt - track.yawRate) * k
+    }
     function update(dt, state = {}) {
         t += dt
         const speed = state.speed || 0
@@ -259,10 +370,15 @@ export async function buildCharacter(skin) {
             hair.lastY = y; hair.lastV = v
             hair.vy += (-260 * hair.y - 9 * hair.vy - a * 0.9) * dt         // spring pulled back to rest, pushed by the head's bumps
             hair.y = THREE.MathUtils.clamp(hair.y + hair.vy * dt, -0.025, 0.025)
-            hair.sway += (Math.sin(phase * 0.5) * 0.05 * move - hair.sway) * Math.min(1, dt * 5)
-            hairGroup.position.y = hair.y
-            hairGroup.rotation.z = hair.sway + hair.y * 2
+            trackMotion(dt)
+            const lag = THREE.MathUtils.clamp(-track.v.x * 0.035 - track.yawRate * 0.05, -0.35, 0.35)       // the top of the hair is thrown the opposite way
+            hair.sway += (Math.sin(phase * 0.5) * 0.05 * move + lag - hair.sway) * Math.min(1, dt * 8)
+            const drive = { move, sway: Math.sin(phase * 0.5) * move + Math.sin(t * 1.1) * 0.12, bump: THREE.MathUtils.clamp(a * 0.02, -1, 1),
+                vx: track.v.x, vz: track.v.z, ax: THREE.MathUtils.clamp(track.a.x, -60, 60), az: THREE.MathUtils.clamp(track.a.z, -60, 60), yaw: THREE.MathUtils.clamp(track.yawRate, -8, 8) }
+            const sub = Math.min(4, Math.max(1, Math.ceil(dt / (1 / 120)))), h2 = Math.min(dt, 1 / 30) / sub      // (small steps keep the springs stable)
+            for (const c of chains.values()) for (let q = 0; q < sub; q++) stepChain(c, h2, t, drive)
         }
+        for (const r of ribbons) r.shape(hair)
     }
     update(0)
     return { group, height, eye, update }

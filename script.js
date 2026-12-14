@@ -4169,7 +4169,7 @@ function freeCamCollide(pos, height) {
 //   as see-through figures (40%) with no name. Nothing from the chat room reaches here.
 //   Walking mode also carries over: going through the pink door while walking = you walk on the grass; HOME / the grass door = you walk in the room again.
 // =====================================================================
-const HOME_FIGURE = { opacity: 0.4, height: 0.956 }      // how see-through, and how tall in room units (your eyes are at 1.15)
+const HOME_FIGURE = { opacity: 0.4, height: 0.86 }      // how see-through, and how tall in room units (your eyes are at 1.15)
 const homeFigures = new Map()                            // id -> { group, model, target, yaw, targetYaw }
 let homePresence = null, homeLastSent = ''
 
