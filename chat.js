@@ -432,7 +432,12 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         try { input.value = prefill || localStorage.getItem(NAME_KEY) || '' } catch (e) { input.value = prefill || '' }
         const note = h('span', 'note' + (message ? ' err' : ''), { text: message || 'Up to 20 letters or numbers. Everybody sees this name, and it stays yours.' })
         const ok = h('button', 'btn', { text: 'OK', type: 'button' })
-        body.append(input, note, h('div', 'row', {}, [ok]))
+        // a name that is yours but the chat does not know it is you any more (another browser, cleared storage): the account key brings it back
+        const keyLink = h('button', 'btn', { text: 'account key', type: 'button', title: 'this name is mine: use my account key' })
+        keyLink.addEventListener('click', () => accountKeyDialog())
+        const belongs = typeof message === 'string' && /belongs to somebody else/i.test(message)
+        if (belongs) note.textContent = message + ' If it is yours, press "account key" and paste the key from the browser you made it in.'
+        body.append(input, note, h('div', 'row', {}, belongs ? [keyLink, ok] : [keyLink, ok]))
         const go = () => {
             const name = input.value.trim().replace(/\s+/g, ' ')
             if (!name) { note.className = 'note err'; note.textContent = 'Type a name first.'; return }
@@ -446,6 +451,18 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         setTimeout(() => input.focus(), 50)
     }
 
+    // your account key: this browser's own secret number. Keep it somewhere safe: pasted into any other browser it gives you your name (and its account) back.
+    async function accountKeyDialog() {
+        let key = ''
+        try { key = localStorage.getItem('gh-chat-device') || '' } catch (e) {}
+        const typed = await askName('Account key: copy it somewhere safe. To get a name back, paste your old key here and press Save.', key)
+        if (typed === null) return
+        const next = String(typed).trim().toLowerCase()
+        if (next === key) return
+        if (!/^[a-z0-9]{8,32}$/.test(next)) { showName('That is not an account key (8 to 32 letters and numbers).'); return }
+        try { localStorage.setItem('gh-chat-device', next) } catch (e) {}
+        location.reload()
+    }
     // =================== connection ===================
     function connect() {
         if (!url) return showName('The chat server is not switched on yet.')
@@ -1772,6 +1789,9 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         charBtn = h('button', 'big charbtn', { type: 'button', text: 'character', title: 'draw what you look like on the grass' })
         charBtn.addEventListener('click', toggleCharWindow)
         nameBtn.parentNode.appendChild(charBtn)
+        const keyBtn = h('button', 'big charbtn', { type: 'button', text: 'key', title: 'your account key: keep it safe, it gets your name back on any browser' })
+        keyBtn.addEventListener('click', accountKeyDialog)
+        nameBtn.parentNode.appendChild(keyBtn)
     }
 
     let charStage = null, charNoteEl = null, charSideBtns = null, charExtra = null, charTip = null
@@ -2701,6 +2721,10 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         const who = h('input', '', { type: 'text', placeholder: 'name or IP address', spellcheck: false })
         const doBan = () => { const v = who.value.trim(); if (!v) return; send(looksPlain(v) ? { t: 'a-ban', ip: v } : { t: 'a-ban', name: v }); who.value = '' }
         body.append(h('h4', '', { text: 'Ban somebody who is not here (by name or IP address)' }), h('div', 'row2', {}, [who, sureButton('Ban', doBan)]))
+        // --- free a name (somebody is locked out of their own name) ---
+        const freeName = h('input', '', { type: 'text', placeholder: 'name to free', spellcheck: false })
+        body.append(h('h4', '', { text: 'Free a name (for somebody who is locked out of it)' }), h('div', 'row2', {}, [freeName, sureButton('Free name', () => { const v = freeName.value.trim(); if (!v) return; send({ t: 'a-release', name: v }); freeName.value = '' })]),
+            h('div', 'small', { text: 'The name belongs to nobody afterwards: its owner (or anybody) can type it in again.' }))
         // --- banned ---
         body.appendChild(h('h4', '', { text: 'Banned (' + st.bans.length + ')' }))
         if (!st.bans.length) body.appendChild(h('div', 'empty', { text: 'nobody' }))
