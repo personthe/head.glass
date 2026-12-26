@@ -58,7 +58,9 @@ export const PLAYER_SCALE = 0.6885   // how big the players are (1 = as drawn): 
 const sizePlayer = (model) => { model.group.scale.setScalar(PLAYER_SCALE); model.height *= PLAYER_SCALE; model.eye *= PLAYER_SCALE; return model }
 
 // Mouse look with the least delay: raw, unaccelerated movement from the mouse when the browser offers it (falls back to the normal capture)
+export const TOUCH_UI = (() => { try { return (window.matchMedia && matchMedia('(pointer: coarse)').matches) || /[?&]touch\b/.test(location.search) } catch (e) { return false } })()
 export function lockPointer(el) {
+    if (TOUCH_UI) return                      // (a finger cannot capture a mouse: the on-screen stick and look area are used)
     try {
         const r = el.requestPointerLock && el.requestPointerLock({ unadjustedMovement: true })
         if (r && r.catch) r.catch(() => { try { el.requestPointerLock() } catch (e) {} })
@@ -1038,7 +1040,7 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
     }
     function paintWheel() {
         wheel.wedges.forEach((w, i) => { const on = i === wheel.sel; w.path.setAttribute('fill', on ? '#fe91ff' : 'rgba(25,12,30,0.82)'); w.t.setAttribute('fill', on ? '#000' : '#fe91ff') })
-        wheel.label.textContent = wheel.sel >= 0 ? '' : 'MOVE THE MOUSE'
+        wheel.label.textContent = wheel.sel >= 0 ? '' : (TOUCH_UI ? 'DRAG' : 'MOVE THE MOUSE')
         wheel.dot.setAttribute('cx', 170 + wheel.vx); wheel.dot.setAttribute('cy', 170 + wheel.vy)
     }
     function openWheel() {
@@ -1167,10 +1169,131 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
     window.addEventListener('blur', () => { walk.keys.clear(); closeWheel(false) })
     document.addEventListener('pointerlockchange', onLock)
 
+    // ---------- touch screens: an on-screen stick (move), a look area (drag anywhere else) and buttons ----------
+    walk.stick = { x: 0, y: 0, m: 0 }; walk.tJump = false; walk.tCrouch = false; walk.tRun = false
+    const touchUI = { el: null, state: -1, btn: {} }
+    function buildTouchUI() {
+        const st = document.createElement('style')
+        st.textContent = `
+#ghtouch{position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147481500;pointer-events:none;display:none;font-family:'Courier New',monospace;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:none;-webkit-tap-highlight-color:transparent}
+#ghtouch *{box-sizing:border-box;touch-action:none;-webkit-user-select:none;user-select:none}
+#ghtouch .look{position:absolute;left:0;top:0;right:0;bottom:0;pointer-events:auto}
+#ghtouch .pad{position:absolute;left:calc(18px + env(safe-area-inset-left));bottom:calc(30px + env(safe-area-inset-bottom));width:150px;height:150px;pointer-events:auto}
+#ghtouch .ring{position:absolute;left:11px;top:11px;width:128px;height:128px;border-radius:50%;border:3px solid #fe91ff;background:radial-gradient(circle,rgba(254,145,255,.10) 0 40%,rgba(25,12,30,.38) 41% 100%);box-shadow:0 0 0 2px #000 inset}
+#ghtouch .ring:before,#ghtouch .ring:after{content:'';position:absolute;background:rgba(254,145,255,.35)}
+#ghtouch .ring:before{left:50%;top:10px;bottom:10px;width:2px;margin-left:-1px}
+#ghtouch .ring:after{top:50%;left:10px;right:10px;height:2px;margin-top:-1px}
+#ghtouch .knob{position:absolute;left:47px;top:47px;width:56px;height:56px;border-radius:50%;background:#fe91ff;border:3px solid #000;box-shadow:0 3px 8px rgba(0,0,0,.5)}
+#ghtouch .b{position:absolute;pointer-events:auto;display:flex;align-items:center;justify-content:center;border-radius:50%;border:3px solid #fe91ff;background:rgba(25,12,30,.58);color:#fe91ff;font-weight:700;font-size:11px;letter-spacing:.5px;text-align:center;line-height:1.05;box-shadow:0 0 0 2px #000 inset}
+#ghtouch .b.on,#ghtouch .b:active{background:#fe91ff;color:#000}
+#ghtouch .top{position:absolute;top:calc(8px + env(safe-area-inset-top));right:calc(8px + env(safe-area-inset-right));display:flex;gap:6px;pointer-events:none}
+#ghtouch .top .b{position:static;width:48px;height:40px;border-radius:10px;font-size:10px}
+#ghtouch .exit{position:absolute;pointer-events:auto;top:calc(8px + env(safe-area-inset-top));left:calc(8px + env(safe-area-inset-left));width:44px;height:40px;border-radius:10px;font-size:16px}
+#ghtouch .resume{position:absolute;pointer-events:auto;left:50%;top:calc(8px + env(safe-area-inset-top));transform:translateX(-50%);padding:0 18px;height:42px;width:auto;border-radius:21px;font-size:13px}
+#ghtouch.paused .full{display:none}
+#ghtouch:not(.paused) .resume{display:none}
+#ghtouch.paused .look{display:none}
+@media (max-height:420px){#ghtouch .pad{width:124px;height:124px;bottom:calc(12px + env(safe-area-inset-bottom))}#ghtouch .ring{left:6px;top:6px;width:112px;height:112px}#ghtouch .knob{left:39px;top:39px;width:46px;height:46px}}`
+        document.head.appendChild(st)
+        const el = document.createElement('div'); el.id = 'ghtouch'
+        const mk = (cls, label, css, parent, title) => { const b = document.createElement('div'); b.className = cls; b.innerHTML = label; if (css) b.style.cssText = css; if (title) b.title = title; (parent || el).appendChild(b); return b }
+        const full = document.createElement('div'); full.className = 'full'; full.style.cssText = 'position:absolute;left:0;top:0;right:0;bottom:0;pointer-events:none'; el.appendChild(full)
+        const look = mk('look', '', '', full)
+        const pad = mk('pad', '<div class="ring"></div><div class="knob"></div>', '', full), knob = pad.querySelector('.knob')
+        const R = (v) => `right:calc(${v}px + env(safe-area-inset-right))`, B = (v) => `bottom:calc(${v}px + env(safe-area-inset-bottom))`
+        const jump = mk('b', 'JUMP', `${R(18)};${B(34)};width:84px;height:84px;font-size:13px`, full)
+        const crouch = mk('b', 'CROUCH', `${R(112)};${B(30)};width:60px;height:60px`, full)
+        const run = mk('b', 'RUN', `${R(26)};${B(130)};width:60px;height:60px`, full)
+        const dance = mk('b', 'DANCE', `${R(102)};${B(104)};width:60px;height:60px`, full)
+        const top = mk('top', '', '', full)
+        const view = mk('b', 'VIEW', '', top, 'first / third person'), sit = mk('b', 'SIT', '', top), lie = mk('b', 'LIE', '', top), chat = mk('b', 'CHAT', '', top), menu = mk('b', 'MENU', '', top, 'show the windows')
+        const exit = mk('b exit', '\u2715', '', full, 'leave walking')
+        const resume = mk('b resume', 'WALK', '', el)
+        document.body.appendChild(el)
+        Object.assign(touchUI, { el, btn: { jump, crouch, run, dance, view, sit, lie } })
+
+        // the stick
+        let padId = null, cx = 0, cy = 0
+        const setStick = (e) => {
+            const ringEl = pad.querySelector('.ring'), R0 = Math.max(20, ringEl.offsetWidth / 2 - knob.offsetWidth / 2 - 3)   // (the knob stays inside the ring)
+            let dx = e.clientX - cx, dy = e.clientY - cy; const m = Math.hypot(dx, dy)
+            if (m > R0) { dx *= R0 / m; dy *= R0 / m }
+            walk.stick.x = dx / R0; walk.stick.y = dy / R0; walk.stick.m = Math.min(1, m / R0)
+            knob.style.transform = `translate(${dx}px,${dy}px)`
+        }
+        const endStick = (e) => { if (e.pointerId !== padId) return; padId = null; walk.stick.x = walk.stick.y = walk.stick.m = 0; knob.style.transform = '' }
+        pad.addEventListener('pointerdown', (e) => { e.preventDefault(); padId = e.pointerId; pad.setPointerCapture(e.pointerId); const r = pad.getBoundingClientRect(); cx = r.left + r.width / 2; cy = r.top + r.height / 2; setStick(e) })
+        pad.addEventListener('pointermove', (e) => { if (e.pointerId === padId) setStick(e) })
+        pad.addEventListener('pointerup', endStick); pad.addEventListener('pointercancel', endStick)
+
+        // look: drag anywhere that is not a control; a quick tap on the pink door opens it
+        let lookId = null, lx = 0, ly = 0, downAt = 0, moved = 0
+        look.addEventListener('pointerdown', (e) => { if (lookId !== null) return; e.preventDefault(); lookId = e.pointerId; look.setPointerCapture(e.pointerId); lx = e.clientX; ly = e.clientY; downAt = performance.now(); moved = 0 })
+        look.addEventListener('pointermove', (e) => {
+            if (e.pointerId !== lookId) return
+            const dx = e.clientX - lx, dy = e.clientY - ly; lx = e.clientX; ly = e.clientY; moved += Math.abs(dx) + Math.abs(dy)
+            const k = WALK.look * 1.7
+            walk.yaw -= dx * k; walk.pitch = THREE.MathUtils.clamp(walk.pitch - dy * k, -1.5, 1.5)
+        })
+        const endLook = (e) => {
+            if (e.pointerId !== lookId) return
+            lookId = null
+            if (e.type === 'pointerup' && moved < 12 && performance.now() - downAt < 350 && !leaving && doorUnder(e.clientX, e.clientY)) leaveThroughDoor()
+        }
+        look.addEventListener('pointerup', endLook); look.addEventListener('pointercancel', endLook)
+
+        // buttons
+        const hold = (b, on, off) => {
+            b.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); b.setPointerCapture(e.pointerId); on(e) })
+            const end = (e) => { if (off) off(e) }
+            b.addEventListener('pointerup', end); b.addEventListener('pointercancel', end)
+        }
+        const tap = (b, fn) => hold(b, () => fn(), null)
+        hold(jump, () => { walk.tJump = true }, () => { walk.tJump = false })
+        tap(crouch, () => { walk.tCrouch = !walk.tCrouch })
+        tap(run, () => { walk.tRun = !walk.tRun })
+        tap(view, () => { walk.third = !walk.third })
+        const emote = (n) => { walk.emote = walk.emote === n ? 0 : n; walk.keys.clear(); walk.vx = walk.vz = 0 }
+        tap(sit, () => emote(1)); tap(lie, () => emote(2))
+        tap(chat, () => { pauseWalk(); if (api.onChatKey) api.onChatKey() })
+        tap(menu, () => pauseWalk())
+        tap(exit, () => stopWalk())
+        tap(resume, () => resumeWalk())
+        // dance: a tap dances (again = stop); hold = the wheel, drag a finger towards a dance, let go
+        let dTimer = 0, dx0 = 0, dy0 = 0, dId = null
+        dance.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); dance.setPointerCapture(e.pointerId); dId = e.pointerId; dx0 = e.clientX; dy0 = e.clientY; clearTimeout(dTimer); dTimer = setTimeout(() => { dTimer = 0; openWheel() }, 320) })
+        dance.addEventListener('pointermove', (e) => { if (e.pointerId !== dId || !wheel.open) return; wheelMove({ movementX: e.clientX - dx0, movementY: e.clientY - dy0 }); dx0 = e.clientX; dy0 = e.clientY })
+        const dEnd = (e) => {
+            if (e.pointerId !== dId) return; dId = null
+            if (wheel.open) closeWheel(e.type === 'pointerup')
+            else if (dTimer) { clearTimeout(dTimer); dTimer = 0; if (e.type === 'pointerup') { walk.emote = isDanceEmote(walk.emote) ? 0 : 3; walk.keys.clear(); walk.vx = walk.vz = 0 } }
+        }
+        dance.addEventListener('pointerup', dEnd); dance.addEventListener('pointercancel', dEnd)
+        el.addEventListener('contextmenu', (e) => e.preventDefault())
+    }
+    function syncTouchUI() {
+        if (!TOUCH_UI) return
+        const want = !walk.on || leaving ? 0 : walk.paused ? 1 : 2
+        if (want && !touchUI.el) buildTouchUI()
+        if (!touchUI.el) return
+        if (want !== touchUI.state) {
+            touchUI.state = want
+            touchUI.el.style.display = want ? 'block' : 'none'
+            touchUI.el.classList.toggle('paused', want === 1)
+            if (want !== 2) { walk.stick.x = walk.stick.y = walk.stick.m = 0; walk.tJump = false; const k = touchUI.el.querySelector('.knob'); if (k) k.style.transform = '' }
+            if (!want) { walk.tCrouch = false; walk.tRun = false }
+        }
+        if (want === 2) {
+            const b = touchUI.btn
+            b.crouch.classList.toggle('on', walk.tCrouch); b.run.classList.toggle('on', walk.tRun); b.view.classList.toggle('on', !!walk.third)
+            b.sit.classList.toggle('on', walk.emote === 1); b.lie.classList.toggle('on', walk.emote === 2); b.dance.classList.toggle('on', isDanceEmote(walk.emote))
+        }
+    }
+
     function stepWalk(dt) {
         let k = walk.keys
         if (walk.emote) {      // sitting / lying / dancing lasts until you move (or jump)
-            if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].some((c) => k.has(c))) walk.emote = 0
+            if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].some((c) => k.has(c)) || (walk.stick && (walk.stick.m > 0.15 || walk.tJump))) walk.emote = 0
             else k = new Set()
         }
         let fwd = 0, side = 0
@@ -1178,15 +1301,16 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
         if (k.has('KeyS') || k.has('ArrowDown')) fwd -= 1
         if (k.has('KeyD') || k.has('ArrowRight')) side += 1
         if (k.has('KeyA') || k.has('ArrowLeft')) side -= 1
-        const len = Math.hypot(fwd, side) || 1
-        walk.crouch = (k.has('ControlLeft') || k.has('ControlRight')) && !walk.emote
-        const speed = walk.crouch ? WALK.speed * 0.6 : (k.has('ShiftLeft') || k.has('ShiftRight')) ? WALK.run : WALK.speed       // crouched = slow
+        let len = Math.hypot(fwd, side) || 1, analog = 1
+        if (walk.stick && walk.stick.m > 0.12 && !walk.emote) { fwd = -walk.stick.y; side = walk.stick.x; len = 1; analog = Math.min(1, walk.stick.m) }       // the on-screen stick: how far you push = how fast you go
+        walk.crouch = (k.has('ControlLeft') || k.has('ControlRight') || walk.tCrouch) && !walk.emote
+        const speed = (walk.crouch ? WALK.speed * 0.6 : (k.has('ShiftLeft') || k.has('ShiftRight') || walk.tRun) ? WALK.run : WALK.speed) * analog       // crouched = slow
         const sin = Math.sin(walk.yaw), cos = Math.cos(walk.yaw)
         const wantX = (side * cos - fwd * sin) / len * speed, wantZ = (-side * sin - fwd * cos) / len * speed
         const accel = Math.min(1, (walk.onGround ? 12 : 3) * dt)
         walk.vx += (wantX - walk.vx) * accel
         walk.vz += (wantZ - walk.vz) * accel
-        if (k.has('Space') && walk.onGround) { walk.vy = WALK.jump; walk.onGround = false }
+        if ((k.has('Space') || walk.tJump) && walk.onGround) { walk.vy = WALK.jump; walk.onGround = false }
         walk.vy -= WALK.gravity * dt
 
         // move one direction at a time so you slide along walls
@@ -1463,6 +1587,7 @@ export async function createGrassWorld({ renderer, gltfLoader, file, skyFile, vi
         splashPeople(dt)
         if (api.active) ambience.tick(camera); else ambience.pause()      // the quiet 3D background sound, only while you are in the chat room
         shareMyPosition(false)
+        syncTouchUI()
         if (leaving) stepLeaving(Math.min(dt, 0.05))
         else if (walk.on) stepWalk(Math.min(dt, 0.05))
         else {

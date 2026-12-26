@@ -74,7 +74,8 @@
     // add ?mobile to the URL to force mobile mode on desktop (for testing)
     var forceMobile = new URLSearchParams(location.search).has('mobile');
 
-    if (forceMobile || /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(userAgent)) {
+    // (/chat is the same page on every device: the grass + chat have touch controls, the little mobile room has no chat)
+    if (!window.__GH_CHAT_PAGE && (forceMobile || /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(userAgent))) {
         
         var script = document.createElement("script");
         script.src = "mobileScript.js";

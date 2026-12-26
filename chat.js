@@ -48,7 +48,7 @@ const CSS = `
 button,.bar,.rz,.tab.mine,.saved div,.ctxbtn,.pop .swatches span,.bar .x,.namebtn{cursor:var(--cur-click)!important}
 *{box-sizing:border-box;margin:0;padding:0;font-family:Arial,Helvetica,sans-serif}
 canvas,img.draw{image-rendering:pixelated;image-rendering:crisp-edges}
-.win{position:fixed;display:flex;flex-direction:column;background:#f7f7f4;border:2px solid #1b1b1b;border-radius:6px;box-shadow:0 10px 30px rgba(0,0,0,.45);overflow:hidden;color:#222;font-size:13px;-webkit-user-select:none;user-select:none;touch-action:none}
+.win{position:fixed;display:flex;flex-direction:column;background:#f7f7f4;border:2px solid #1b1b1b;border-radius:6px;box-shadow:0 10px 30px rgba(0,0,0,.45);overflow:hidden;color:#222;font-size:13px;-webkit-user-select:none;user-select:none;touch-action:manipulation}
 .bar{display:flex;align-items:center;height:24px;padding:0 8px;background:#f2a623;color:#fff;font-size:13px;font-weight:bold;text-shadow:0 1px 0 rgba(0,0,0,.35);touch-action:none}
 .bar .grip{margin-left:auto;opacity:.7;letter-spacing:-2px}
 .bar .auto{margin-left:10px;height:16px;padding:0 7px;border:1px solid #6b4a00;border-radius:8px;background:#fff0d0;color:#6b4a00;font-size:10px;font-weight:bold;line-height:14px;text-shadow:none;white-space:nowrap}
@@ -159,7 +159,7 @@ button{font:inherit;color:#222}
 .line{display:block;margin:0 0 6px;padding:2px 8px;border-radius:6px;background:#050505;border:1px solid #cfcfcf;color:#fff;font-size:13px;line-height:18px;word-break:break-word}
 .line b{color:#e6e63a;font-weight:normal}
 .msg{display:block;width:max-content;position:relative;margin:0 0 6px;background:#fff repeating-linear-gradient(to bottom,transparent 0 calc(var(--k)*${LINE}px - 1px),#f6dcb4 calc(var(--k)*${LINE}px - 1px) calc(var(--k)*${LINE}px));border:2px solid var(--c);border-radius:7px;overflow:hidden}
-.msg img.draw{display:block;max-width:none;position:static}
+.msg img.draw{display:block;max-width:none;position:static;cursor:zoom-in!important}
 .tab{position:absolute;left:-2px;top:-2px;display:block;padding:0 10px 0 6px;height:calc(var(--k)*13px);line-height:calc(var(--k)*13px - 2px);background:#fff;border:2px solid var(--c);border-radius:7px 0 12px 0;color:var(--c);font-size:calc(var(--k)*9px);white-space:nowrap;z-index:2;pointer-events:none}
 /* members */
 .who{display:block;padding:6px 8px;height:100%;overflow-y:auto}
@@ -225,6 +225,7 @@ button{font:inherit;color:#222}
 .savedwin .body{padding:8px;overflow-y:auto}
 .bar .x{margin-left:8px;width:18px;height:18px;line-height:15px;border:1px solid #6b4a00;border-radius:4px;background:#fff;color:#222;font-size:13px;font-weight:bold;text-align:center;padding:0;text-shadow:none}
 .bar .x:hover{background:#ffd0d0}
+@media (pointer:coarse){.bar{height:34px;font-size:14px}.bar .x{width:28px;height:28px;line-height:24px;font-size:17px}.rz{width:30px;height:30px}.btn,.ctxbtn{padding:8px 14px;min-height:34px}.tab{min-height:30px}button{min-height:30px}input[type=checkbox]{width:20px;height:20px}.pop .swatches span{min-width:26px;min-height:26px}}
 .big.namebtn{flex:0 1 26px;min-height:20px;font-size:11px;color:#a01010;background:linear-gradient(#fff4f4,#f6dede);border-color:#b07070}
 .saved div{position:relative;display:block;border:1px solid #bbb;border-radius:4px;background:#fff;height:70px;overflow:hidden}
 .saved div:hover{border-color:#f2a623}
@@ -586,9 +587,17 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     function showChat(history) {
         for (const id of Object.keys(windows)) closeWindow(id)
         const W = window.innerWidth
+        // a phone (or a small window): chat + who's here on top, the message under it; sideways (landscape): chat | message | who
+        const mini = () => {
+            const w = window.innerWidth, hh = window.innerHeight
+            if (w >= 700 && hh >= 500) return null
+            if (w > hh) { const fw0 = Math.round(w * 0.34), cw0 = w - fw0 - 104 - 12; return { feed: { x: 4, y: 4, w: fw0, h: hh - 8 }, compose: { x: fw0 + 8, y: 4, w: cw0, h: hh - 8 }, who: { x: w - 96, y: 4, w: 92, h: hh - 8 } } }
+            const fh = Math.round(hh * 0.4)
+            return { feed: { x: 4, y: 4, w: w - 104, h: fh }, who: { x: w - 96, y: 4, w: 92, h: fh }, compose: { x: 4, y: fh + 8, w: w - 8, h: hh - fh - 12 } }
+        }
 
         // --- chat feed (right side) ---
-        const fw = makeWindow('feed', 'Chat', 'feedwin', () => ({ x: 5, y: 4, w: Math.min(472, W - 160), h: 408 }), { resize: [220, 140] })
+        const fw = makeWindow('feed', 'Chat', 'feedwin', () => { const m = mini(); return m ? m.feed : { x: 5, y: 4, w: Math.min(472, W - 160), h: 408 } }, { resize: [220, 140] })
         feed = h('div', 'feed')
         fw.body.appendChild(feed)
         // auto-scroll toggle in the orange bar: on (the default) = the Chat window always jumps to the newest message
@@ -689,13 +698,13 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         feed.scrollTop = feed.scrollHeight
 
         // --- who's here (top right corner) ---
-        const ww = makeWindow('who', "Who's here", 'whowin', () => ({ x: Math.max(10, W - 145), y: 9, w: 138, h: Math.max(120, window.innerHeight - 61) }), { resize: [110, 60] })
+        const ww = makeWindow('who', "Who's here", 'whowin', () => { const m = mini(); return m ? m.who : { x: Math.max(10, W - 145), y: 9, w: 138, h: Math.max(120, window.innerHeight - 61) } }, { resize: [80, 60] })
         whoList = h('div', 'who')
         ww.body.appendChild(whoList)
         drawWho()
 
         // --- message (top left, 624 x 624; drag its corner to change the size of what you draw) ---
-        const cw = makeWindow('compose', 'Message', 'compose', () => ({ x: 6, y: 415, w: Math.min(469, W - 160), h: 262 }), { resize: [200, 200], onResize: () => fitPaper() })
+        const cw = makeWindow('compose', 'Message', 'compose', () => { const m = mini(); return m ? m.compose : { x: 6, y: 415, w: Math.min(469, W - 160), h: 262 } }, { resize: [200, 200], onResize: () => fitPaper() })
         buildComposer(cw.win, cw.body)
     }
 
@@ -810,6 +819,60 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
     window.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeCtx() }, true)
     window.addEventListener('blur', closeCtx)
     window.addEventListener('scroll', closeCtx, true)
+    // ---------- a picture from the chat in its own window: mouse wheel / pinch to zoom, drag to move, double-click to fit, x to close ----------
+    const IMG_MAX_W = 440, IMG_MAX_H = 320            // the biggest a drawing is shown in the chat (bigger ones are scaled down to fit)
+    let viewerN = 0
+    function openImageViewer(src, who) {
+        const id = 'view' + (++viewerN), im = new Image()
+        im.onload = () => {
+            const nw = im.naturalWidth || 100, nh = im.naturalHeight || 100, W = window.innerWidth, H = window.innerHeight
+            const fitScale = Math.min(1, (W - 24) / nw, (H - 70) / nh), n = viewerN
+            const { win, body } = makeWindow(id, who ? who + "'s drawing" : 'Drawing', 'viewwin',
+                () => ({ x: Math.max(4, Math.round((W - nw * fitScale) / 2) + ((n % 6) - 3) * 18), y: Math.max(4, Math.round((H - nh * fitScale) / 2) - 20 + ((n % 6) - 3) * 18), w: Math.round(nw * fitScale) + 4, h: Math.round(nh * fitScale) + 24 + 14 + 4 }),
+                { resize: [160, 120], onClose: () => closeWindow(id), onResize: () => fit(false) })
+            const stage = h('div', '', { style: { position: 'absolute', left: '0', top: '0', right: '0', bottom: '0', overflow: 'hidden', background: '#fff repeating-conic-gradient(#eee 0% 25%, #fff 0% 50%) 0 0 / 16px 16px', touchAction: 'none' } })
+            const pic = h('img', '', { src, alt: 'drawing', draggable: false })
+            pic.style.cssText = 'position:absolute;left:0;top:0;transform-origin:0 0;max-width:none;image-rendering:auto;pointer-events:none;-webkit-user-drag:none'
+            const badge = h('span', 'zoombadge'); badge.style.cssText = 'position:absolute;left:4px;bottom:4px;padding:0 5px;border-radius:8px;background:rgba(40,40,90,.8);color:#fff;font-size:10px;line-height:15px;pointer-events:none'
+            stage.append(pic, badge); body.appendChild(stage)
+            const v = { k: 1, x: 0, y: 0 }
+            let bw = nw, bh = nh
+            const apply = () => {
+                const sw = stage.clientWidth, sh = stage.clientHeight
+                v.k = Math.max(1, Math.min(32, v.k))
+                const w = bw * v.k, hh = bh * v.k
+                v.x = w <= sw ? (sw - w) / 2 : Math.min(0, Math.max(sw - w, v.x))
+                v.y = hh <= sh ? (sh - hh) / 2 : Math.min(0, Math.max(sh - hh, v.y))
+                pic.style.width = bw + 'px'; pic.style.height = bh + 'px'
+                pic.style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.k})`
+                badge.textContent = '\u00D7' + (Math.round(v.k * 10) / 10); badge.style.display = v.k > 1.001 ? '' : 'none'
+            }
+            const fit = (reset = true) => {
+                const sw = stage.clientWidth || 1, sh = stage.clientHeight || 1, f = Math.min(sw / nw, sh / nh)
+                bw = nw * f; bh = nh * f                                           // (everything fits at first, however big the picture is)
+                if (reset) { v.k = 1; v.x = v.y = 0 }
+                apply()
+            }
+            requestAnimationFrame(() => fit())
+            stage.addEventListener('wheel', (e) => {
+                e.preventDefault(); e.stopPropagation()
+                const r = stage.getBoundingClientRect(), cx = e.clientX - r.left, cy = e.clientY - r.top
+                const k = Math.min(32, Math.max(1, v.k * (e.deltaY < 0 ? 1.25 : 0.8))), u = (cx - v.x) / v.k, w2 = (cy - v.y) / v.k
+                v.k = Math.abs(k - 1) < 0.06 ? 1 : k; v.x = cx - u * v.k; v.y = cy - w2 * v.k
+                apply()
+            }, { passive: false })
+            wirePinch(stage, { view: () => v, origin: () => { const r = stage.getBoundingClientRect(); return { x: r.left, y: r.top } }, apply, min: 1, max: 32 })
+            // drag (mouse, or one finger) moves it
+            let drag = null
+            stage.addEventListener('pointerdown', (e) => { if (e.pointerType === 'mouse' && e.button > 1) return; e.preventDefault(); stage.setPointerCapture(e.pointerId); drag = { x: e.clientX, y: e.clientY, vx: v.x, vy: v.y } })
+            stage.addEventListener('pointermove', (e) => { if (!drag) return; v.x = drag.vx + e.clientX - drag.x; v.y = drag.vy + e.clientY - drag.y; apply() })
+            const endDrag = () => { drag = null }
+            stage.addEventListener('pointerup', endDrag); stage.addEventListener('pointercancel', endDrag)
+            stage.addEventListener('dblclick', () => fit())
+            stage.addEventListener('contextmenu', (e) => e.preventDefault())
+        }
+        im.src = src
+    }
     function messageNode(m, small) {
         const box = h('div', 'msg', { style: { '--c': colorOf(m.color) } })
         const tab = h('span', 'tab' + (m.admin ? ' adm' : ''), { text: m.name })
@@ -821,13 +884,16 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             const img = h('img', 'draw', { alt: m.text || 'drawing' })
             img.addEventListener('load', () => {
                 if (small) { if (!img.dataset.cropped) { img.dataset.cropped = '1'; const c = cropDrawing(img); if (c) { img.src = c; return } } mini.scrollTop = mini.scrollHeight; return }
-                img.style.width = img.naturalWidth * k + 'px'; img.style.height = img.naturalHeight * k + 'px'   // same size as it was drawn
+                const fit = Math.min(1, IMG_MAX_W / (img.naturalWidth * k), IMG_MAX_H / (img.naturalHeight * k))      // as drawn, but never bigger than the biggest allowed: then it is scaled down
+                img.style.width = Math.round(img.naturalWidth * k * fit) + 'px'; img.style.height = Math.round(img.naturalHeight * k * fit) + 'px'
+                img.title = 'click to open bigger'
                 if (feed && autoResize && fitFeed && feed.contains(box)) fitFeed(null)
                 if (feed && autoScroll) feed.scrollTop = feed.scrollHeight      // (a drawing grows the feed once it has loaded)
             })
             img.src = m.img
             box.appendChild(img)
             if (!small) box.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); openCtx(e, m) })
+            if (!small) img.addEventListener('click', () => openImageViewer(m.img, m.name))
         } else {
             box.style.height = `calc(var(--k) * ${LINE}px + 4px)`
         }
@@ -1318,6 +1384,37 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         ctx.putImageData(img, 0, 0)
     }
 
+    // two fingers on a drawing: pinch = zoom, drag = move the picture (what the mouse wheel and right-drag do). The first finger's stroke is dropped.
+    function wirePinch(el, { view, origin, apply, min = 1, max = 16 }) {
+        el.style.touchAction = 'none'
+        const pts = new Map(), swallow = new Set()
+        let g = null
+        const two = () => { const a = [...pts.values()].slice(0, 2); return { x: (a[0].x + a[1].x) / 2, y: (a[0].y + a[1].y) / 2, d: Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y) || 1 } }
+        el.addEventListener('pointerdown', (e) => {
+            if (e.pointerType !== 'touch') return
+            pts.set(e.pointerId, { x: e.clientX, y: e.clientY })
+            if (pts.size < 2) return
+            e.stopImmediatePropagation(); e.preventDefault()
+            for (const id of pts.keys()) { swallow.add(id); if (id !== e.pointerId) { try { el.dispatchEvent(new PointerEvent('pointerup', { pointerId: id, pointerType: 'touch', bubbles: false })) } catch (er) {} } }
+            const v = view(); g = { k: v.k, x: v.x, y: v.y, m: two() }
+        }, true)
+        el.addEventListener('pointermove', (e) => {
+            if (!pts.has(e.pointerId)) return
+            pts.set(e.pointerId, { x: e.clientX, y: e.clientY })
+            if (swallow.has(e.pointerId)) e.stopImmediatePropagation()
+            if (!g || pts.size < 2) return
+            const m = two(), o = origin(), v = view()
+            const k = Math.min(max, Math.max(min, g.k * m.d / g.m.d))
+            const u = (g.m.x - o.x - g.x) / g.k, w = (g.m.y - o.y - g.y) / g.k          // the spot between your fingers stays between your fingers
+            v.k = Math.abs(k - 1) < 0.06 ? 1 : k
+            v.x = (m.x - o.x) - u * v.k; v.y = (m.y - o.y) - w * v.k
+            if (v.k === 1) { v.x = 0; v.y = 0 }
+            apply()
+        }, true)
+        const end = (e) => { pts.delete(e.pointerId); swallow.delete(e.pointerId); if (pts.size < 2) g = null }
+        el.addEventListener('pointerup', end, true); el.addEventListener('pointercancel', end, true)
+    }
+
     function wireInk() {
         let down = false, last = null
         let drag = null            // moving a piece of text: { t, dx, dy, moved }
@@ -1329,6 +1426,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         // right / middle button drag moves the zoomed picture about
         let pan = null
         ink.addEventListener('contextmenu', (e) => e.preventDefault())
+        wirePinch(ink, { view: () => msgView, origin: () => { const r = paper.getBoundingClientRect(); return { x: r.left + 2, y: r.top + 2 } }, apply: () => applyMsgZoom() })
         ink.addEventListener('pointerdown', (e) => {
             if (e.pointerType === 'mouse' && (e.button === 1 || e.button === 2)) {
                 e.preventDefault(); ink.setPointerCapture(e.pointerId)
@@ -2374,6 +2472,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             place(); ringAt(e)
         }, { passive: false })
         view.addEventListener('contextmenu', (e) => e.preventDefault())
+        wirePinch(view, { view: () => zoom, origin: () => { const r = view.getBoundingClientRect(); return { x: r.left, y: r.top } }, apply: () => place(), max: CHAR_ZOOM_MAX })
         const picOf = () => accPicOf(accSel, accSide)
         const paint = () => {
             dg.clearRect(0, 0, ACC_W, ACC_H); dg.drawImage(picOf(), 0, 0)
@@ -2503,7 +2602,11 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
         const row1 = h('div', 'charhead', {}, [sel, info])
         const row2 = h('div', 'charhead', {}, [front, back, h('span', 'mirrorgroup', {}, [copyBack, mir])])
         const row3 = h('div', 'charhead', {}, [lab, labOver])
-        const row4 = h('div', 'accrow', {}, [anchor, unpin, clear])
+        // size buttons (for a touch screen, where there is no wheel to turn while holding the anchor)
+        const sizeStep = (dir) => { const d = accDef[accSel]; const n = Math.max(0.5, Math.min(2.5, Math.round((d.scale + dir * 0.25) * 4) / 4)); if (n === d.scale) return; accPushUndo(accSel); d.scale = n; refreshCharWindow(); paint() }
+        const smaller = h('button', 'btn', { type: 'button', text: '\u2212', title: 'make it smaller on the body' }), bigger = h('button', 'btn', { type: 'button', text: '+', title: 'make it bigger on the body' })
+        smaller.addEventListener('click', () => sizeStep(-1)); bigger.addEventListener('click', () => sizeStep(1))
+        const row4 = h('div', 'accrow', {}, [anchor, smaller, bigger, unpin, clear])
         const foot = h('div', 'charfoot', {}, [noteEl, loadFile, saveFile])
         body.append(tools, h('div', 'charmain', {}, [row1, row2, view, row3, row4, foot]))
         syncTools(); place(); paint()
@@ -2540,6 +2643,7 @@ export function startChatWindows({ url, onHome, onPeer = () => {}, onPeerRename 
             refreshCharWindow()
         }, { passive: false })
         box.addEventListener('contextmenu', (e) => e.preventDefault())
+        wirePinch(box, { view: () => viewOf(p), origin: () => { const r = box.getBoundingClientRect(); return { x: r.left + 2, y: r.top + 2 } }, apply: () => refreshCharWindow(), min: CHAR_ZOOM_MIN, max: CHAR_ZOOM_MAX })
         let pan = null
         box.addEventListener('pointerdown', (e) => {
             if (e.pointerType === 'mouse' && (e.button === 1 || e.button === 2)) {
