@@ -612,8 +612,8 @@ $(document).on('keydown', event => {
 (function () {
   const st = document.createElement('style');
   st.textContent =
-    '#mainGUI,#back,#music{transition:opacity .25s ease !important}' +
-    'body.ui-hidden #mainGUI,body.ui-hidden #back,body.ui-hidden #music{opacity:0 !important;pointer-events:none !important;visibility:hidden;transition:opacity .25s ease,visibility 0s .25s !important}';
+    '#mainGUI,#back,#music,#donate{transition:opacity .25s ease !important}' +
+    'body.ui-hidden #mainGUI,body.ui-hidden #back,body.ui-hidden #music,body.ui-hidden #donate{opacity:0 !important;pointer-events:none !important;visibility:hidden;transition:opacity .25s ease,visibility 0s .25s !important}';
   document.head.appendChild(st);
 
   function toggle(e) {
