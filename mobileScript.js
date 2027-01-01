@@ -441,12 +441,189 @@ loadModel('room', './objects/mobileroomofstuff.gltf', 25235920, function(glb){
     
 
     door = room.getObjectByName("Door");   
+    try { setupDoorTwo(room) } catch (e) { console.warn("[door two]", e) }
 
  
 
     
 
 });
+
+
+// =====================================================================
+//  THE SMALL PINK DOOR (the chat room door): coloured like the one on the desktop site; tap it and it swings open, you go through it
+//  into the white, and the chat room (/chat) opens. Same recolouring + same swing as public/script.js.
+// =====================================================================
+const DOOR2 = { hue: 0.4, saturation: 0.83, value: 1 }      // (the same as the desktop door)
+let door2 = null
+let door2Box = null
+let doorScene = null
+const rotateAxisY = new THREE.Vector3(0, 1, 0)
+const doorTurn = new THREE.Quaternion(), doorLookHelper = new THREE.PerspectiveCamera()
+const DOOR_SCENE = { openDegrees: 100, swingTime: 1.1, moveTime: 2.4, fovTo: 55, through: 0.9, whiteStart: 1.85, whiteTime: 0.5 }
+const easeSine = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : 0.5 - 0.5 * Math.cos(Math.PI * x))
+const easeInOutCubic = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2)
+const easeOutCubic = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : 1 - Math.pow(1 - x, 3))
+const whiteFade = document.createElement('div')
+whiteFade.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;background:#fff;opacity:0;pointer-events:none;z-index:2147483000'
+document.body.appendChild(whiteFade)
+
+// Blender's Hue/Saturation/Value on a picture (worked out in linear colour, like Blender does), returns a new canvas texture.
+function recolouredTexture(texture, { hue, saturation, value }) {
+    const image = texture.image
+    const width = image.width, height = image.height
+    const canvas = document.createElement('canvas')
+    canvas.width = width; canvas.height = height
+    const context = canvas.getContext('2d', { willReadFrequently: true })
+    context.drawImage(image, 0, 0)
+    const data = context.getImageData(0, 0, width, height)
+    const px = data.data
+    const toLinear = new Float32Array(256)
+    for (let i = 0; i < 256; i++) { const c = i / 255; toLinear[i] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4) }
+    const toByte = (l) => { l = l < 0 ? 0 : l > 1 ? 1 : l; return Math.round(255 * (l <= 0.0031308 ? l * 12.92 : 1.055 * Math.pow(l, 1 / 2.4) - 0.055)) }
+    for (let i = 0; i < px.length; i += 4) {
+        if (px[i + 3] === 0) continue
+        const r = toLinear[px[i]], g = toLinear[px[i + 1]], b = toLinear[px[i + 2]]
+        const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min
+        let h = 0
+        if (d > 0) {
+            if (max === r) h = ((g - b) / d) % 6
+            else if (max === g) h = (b - r) / d + 2
+            else h = (r - g) / d + 4
+            h /= 6; if (h < 0) h += 1
+        }
+        let s2 = max === 0 ? 0 : d / max
+        let v = max
+        h = (h + hue - 0.5) % 1; if (h < 0) h += 1
+        s2 = Math.min(1, Math.max(0, s2 * saturation))
+        v *= value
+        const k = h * 6, f = k - Math.floor(k), p = v * (1 - s2), q = v * (1 - s2 * f), t = v * (1 - s2 * (1 - f))
+        let nr, ng, nb
+        switch (Math.floor(k) % 6) {
+            case 0: nr = v; ng = t; nb = p; break
+            case 1: nr = q; ng = v; nb = p; break
+            case 2: nr = p; ng = v; nb = t; break
+            case 3: nr = p; ng = q; nb = v; break
+            case 4: nr = t; ng = p; nb = v; break
+            default: nr = v; ng = p; nb = q
+        }
+        px[i] = toByte(nr); px[i + 1] = toByte(ng); px[i + 2] = toByte(nb)
+    }
+    context.putImageData(data, 0, 0)
+    const result = new THREE.CanvasTexture(canvas)
+    result.flipY = texture.flipY
+    result.encoding = texture.encoding
+    result.wrapS = texture.wrapS; result.wrapT = texture.wrapT
+    result.minFilter = texture.minFilter; result.magFilter = texture.magFilter
+    result.anisotropy = texture.anisotropy
+    return result
+}
+
+
+function setupDoorTwo(room) {
+    door2 = room.getObjectByName('Door001') || room.getObjectByName('Door.001')   // (three.js drops the dot from node names)
+    if (!door2) return
+    door2.traverse((o) => {
+        if (!o.isMesh) return
+        const recolour = (material) => {
+            if (!material.map || !material.map.image) return material
+            try {
+                const copy = material.clone()           // (its OWN copy: the big door shares the same picture and must stay as it is)
+                copy.map = recolouredTexture(material.map, DOOR2)
+                copy.needsUpdate = true
+                return copy
+            } catch (e) { console.warn('[door two] could not recolour', e); return material }
+        }
+        o.material = Array.isArray(o.material) ? o.material.map(recolour) : recolour(o.material)
+    })
+    groop1.updateMatrixWorld(true)
+    const box = new THREE.Box3().setFromObject(door2)
+    const size = box.getSize(new THREE.Vector3()), centre = box.getCenter(new THREE.Vector3())
+    door2Box = new THREE.Mesh(new THREE.BoxGeometry(size.x + 0.08, size.y + 0.04, size.z + 0.08), invisibleRed)   // (a little bigger than the door: easy to hit with a finger)
+    door2Box.position.copy(centre)
+    scene.add(door2Box)
+}
+
+// a dark corridor behind the doorway: the opened door shows darkness, not the wall
+function makeDarkDoorway(centre, out, width, height) {
+    const group = new THREE.Group()
+    const black = new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
+    const look = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), out)
+    const panel = new THREE.Mesh(new THREE.PlaneGeometry(width, height), black)
+    panel.position.copy(centre).addScaledVector(out, 0.004); panel.quaternion.copy(look); panel.visible = false
+    group.userData.panel = panel
+    const depth = 4
+    const corridor = new THREE.Mesh(new THREE.BoxGeometry(width + 0.3, height + 0.3, depth), new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.BackSide }))
+    corridor.position.copy(centre).addScaledVector(out, depth / 2 + 0.01); corridor.quaternion.copy(look); corridor.visible = false
+    group.userData.corridor = corridor
+    group.add(panel, corridor)
+    scene.add(group)
+    return group
+}
+
+function startDoorScene() {
+    if (doorScene || !door2) return
+    groop1.updateMatrixWorld(true)
+    const parent = door2.parent
+    let doorMesh = null
+    door2.traverse((o) => { if (!doorMesh && o.isMesh) doorMesh = o })
+    if (!doorMesh) return
+    doorMesh.geometry.computeBoundingBox()
+    const bb = doorMesh.geometry.boundingBox
+    const pos0 = door2.position.clone(), quat0 = door2.quaternion.clone()
+    const edge = (x, y) => new THREE.Vector3(x * door2.scale.x, y * door2.scale.y, 0).applyQuaternion(quat0).add(pos0)
+    const midY = (bb.min.y + bb.max.y) / 2
+    let knobX = bb.max.x
+    door2.traverse((o) => { if (o.isMesh && o !== doorMesh) { o.geometry.computeBoundingBox(); knobX = (o.geometry.boundingBox.min.x + o.geometry.boundingBox.max.x) / 2 } })
+    const hingeOnMin = Math.abs(knobX - bb.max.x) < Math.abs(knobX - bb.min.x)
+    const hinge = edge(hingeOnMin ? bb.min.x : bb.max.x, midY)
+    const freeEdge = edge(hingeOnMin ? bb.max.x : bb.min.x, midY)
+    const hingeW = parent.localToWorld(hinge.clone()), freeW = parent.localToWorld(freeEdge.clone())
+    const topW = parent.localToWorld(edge((bb.min.x + bb.max.x) / 2, bb.max.y)), botW = parent.localToWorld(edge((bb.min.x + bb.max.x) / 2, bb.min.y))
+    const centre = hingeW.clone().add(freeW).multiplyScalar(0.5); centre.y = (topW.y + botW.y) / 2
+    const width = hingeW.distanceTo(freeW), height = Math.abs(topW.y - botW.y)
+    // which way is "out" (away from the room): across the door, pointing away from the middle of the room
+    const along = freeW.clone().sub(hingeW).setY(0).normalize()
+    const out = new THREE.Vector3(-along.z, 0, along.x)
+    if (out.dot(new THREE.Vector3(centre.x, 0, centre.z)) < 0) out.negate()
+    // the door swings INTO the room, so it stays in view
+    const parentQuat = parent.getWorldQuaternion(new THREE.Quaternion())
+    const outLocal = out.clone().applyQuaternion(parentQuat.clone().invert())
+    const freeDir = freeEdge.clone().sub(hinge)
+    const sign = freeDir.applyAxisAngle(rotateAxisY, Math.PI / 2).dot(outLocal) > 0 ? -1 : 1
+    const dark = makeDarkDoorway(centre, out, width, height)
+    const start = camera.position.clone(), forward = camera.getWorldDirection(new THREE.Vector3())
+    const eye = centre.clone(), dist = start.distanceTo(eye)
+    const path = new THREE.CubicBezierCurve3(start, start.clone().addScaledVector(forward, dist * 0.3), eye.clone().addScaledVector(out, -dist * 0.4), eye.clone().addScaledVector(out, DOOR_SCENE.through))
+    const gaze = new THREE.QuadraticBezierCurve3(start.clone().addScaledVector(forward, dist), eye.clone(), eye.clone().addScaledVector(out, 4))
+    doorScene = { t0: performance.now(), last: performance.now(), pos0, quat0, hinge, sign, path, gaze, dark, fov0: camera.fov, look: new THREE.Quaternion().copy(camera.quaternion), gone: false }
+    try { dooropen.pause(); dooropen.currentTime = 0; dooropen.play().catch(() => {}) } catch (e) {}
+}
+
+function updateDoorScene() {
+    const d = doorScene
+    if (!d) return
+    const D = DOOR_SCENE, now = performance.now(), t = (now - d.t0) / 1000
+    const dt = Math.min(0.05, (now - d.last) / 1000); d.last = now
+    const a = d.sign * THREE.MathUtils.degToRad(D.openDegrees) * easeOutCubic(t / D.swingTime)
+    doorTurn.setFromAxisAngle(rotateAxisY, a)
+    door2.quaternion.copy(doorTurn).multiply(d.quat0)
+    door2.position.copy(d.pos0).sub(d.hinge).applyQuaternion(doorTurn).add(d.hinge)
+    d.dark.userData.panel.visible = d.dark.userData.corridor.visible = Math.abs(a) > 0.04
+    const u = easeInOutCubic(t / D.moveTime)
+    camera.position.copy(d.path.getPoint(u))
+    doorLookHelper.position.copy(camera.position)
+    doorLookHelper.lookAt(d.gaze.getPoint(Math.min(1, u * 1.1)))
+    d.look.slerp(doorLookHelper.quaternion, 1 - Math.exp(-14 * dt))
+    camera.quaternion.copy(d.look)
+    camera.fov = d.fov0 + (D.fovTo - d.fov0) * u
+    camera.updateProjectionMatrix()
+    const w = easeSine((t - D.whiteStart) / D.whiteTime)
+    whiteFade.style.opacity = String(w)
+    if (w >= 1 && !d.gone) { d.gone = true; location.href = '/chat' }       // all white: the chat room
+}
+// (coming back with the browser's Back button: the page is shown again as it was, so put the room back)
+window.addEventListener('pageshow', (e) => { if (e.persisted) location.reload() })
 
 // Every head model. The first one starts on the pedestal; each time a head breaks, the NEXT one in this list
 // drops in (and after the last it starts again from the first). To add a head: put its .gltf in public/objects
@@ -649,6 +826,7 @@ window.addEventListener('mousemove', (event) =>{
 
     window.addEventListener('mousedown', (event) =>{
         if (performance.now() < headSuppressUntil) return   // that tap/click was for picking up or throwing the head
+        if (doorScene) return                               // going through the pink door
         
          // prevent the default touch behavior
   
@@ -751,6 +929,9 @@ window.addEventListener('mousemove', (event) =>{
                     }
                 }
                 
+            }
+            else if(door2Box && currentIntersect.object === door2Box){
+                startDoorScene()
             }
             else if(currentIntersect.object === doorBox){
                 //console.log('door clicked')
@@ -1425,6 +1606,7 @@ if (shirt)shirt.rotation.y += .005;
     raycaster.setFromCamera(mouse,camera)
 
     const objectToTests = [headBox, tvBox, windowBox,doorBox,pictureBox,discordBox]
+    if (door2Box && !doorScene) objectToTests.push(door2Box)
     const intersects = raycaster.intersectObjects(objectToTests)
 
     for(const object of objectToTests){
@@ -1454,6 +1636,7 @@ if (shirt)shirt.rotation.y += .005;
     currentIntersect = null
     }
    
+    updateDoorScene()
     requestAnimationFrame(animate)
     renderer.render(scene, camera)
 }
